@@ -17,7 +17,6 @@ import math
 import re
 from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timezone
-from types import MappingProxyType
 from typing import Any, cast
 from weakref import WeakKeyDictionary
 
@@ -41,6 +40,7 @@ from .types import (
     AuthorityVerificationContext,
     AuthorityVerifierConfig,
     FrozenJSON,
+    FrozenMapping,
     VerifiedAuthorityChain,
     VerifiedAuthorityConsumed,
     VerifiedAuthorityConsumption,
@@ -631,7 +631,7 @@ def _snapshot(value: object, path: frozenset[int] = frozenset()) -> object:
 
 def _freeze(value: object) -> FrozenJSON:
     if type(value) is dict:
-        return MappingProxyType(
+        return FrozenMapping(
             {key: _freeze(item) for key, item in cast(dict[str, object], value).items()}
         )
     if type(value) is list:
@@ -803,7 +803,18 @@ def verify_authority_chain_for_budget(
         min(time["not_after"] for time in times),
         AuthorityRevocationCheck(started_at, completed_at),
     )
-    chain = VerifiedAuthorityChain(records, context)
+    # The registry keeps its own records and context, separate from the objects the
+    # handle exposes, so nothing done to the public view (even object.__setattr__ on a
+    # frozen dataclass) changes what consumption checks or what the ledger reserves.
+    public_records = cast(
+        VerifiedRecords, tuple(_freeze(member) for member in snapshot)
+    )
+    chain = VerifiedAuthorityChain(
+        public_records,
+        dataclasses.replace(
+            context, revocation_check=dataclasses.replace(context.revocation_check)
+        ),
+    )
     _payloads[chain] = records, context, verifier
     return VerifiedChainSuccess(validation, chain)
 
@@ -861,4 +872,10 @@ def consume_verified_authority_chain(
         )
     ):
         return VerifiedAuthorityRefusal("AUTHORITY_STALE")
-    return VerifiedAuthorityConsumed(records, context)
+    # Hand out copies, so the registry's own objects never leave this module.
+    return VerifiedAuthorityConsumed(
+        cast(VerifiedRecords, tuple(_freeze(_thaw(record)) for record in records)),
+        dataclasses.replace(
+            context, revocation_check=dataclasses.replace(context.revocation_check)
+        ),
+    )

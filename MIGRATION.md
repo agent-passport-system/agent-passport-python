@@ -101,6 +101,12 @@ had already ended when verification completed. The ledger refuses such a handle 
 `AUTHORITY_STALE`. Chain selection without a spend requirement also checks the handle
 at `verified_at` and reports `AUTHORITY_STALE` as undecided instead of `scope_covered`.
 
+Verified records are `FrozenMapping` objects and tuples. A `FrozenMapping` compares
+equal only to another `FrozenMapping`, so convert it to a `dict` before comparing it
+with one. The registry keeps its own copies of the records and context, and
+`consume_verified_authority_chain` returns fresh copies, so changes to the handle's
+public view do not change what is checked or reserved.
+
 The ledger reads its consumer clock while holding its own lock. A `now` callback must
 return the time and nothing else. It must not call back into the same ledger, which
 would deadlock.

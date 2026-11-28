@@ -222,8 +222,11 @@ def _evaluate_held_chain(
     if type(chain) is list or type(chain) is tuple:
         for i in range(1, len(chain)):
             member = chain[i]
+            # Check the key types first: looking up a key in a dict that holds a
+            # non-string key with a colliding hash would run that key's __eq__.
             if (
                 type(member) is dict
+                and all(type(key) is str for key in member)
                 and member.get("parent_delegation_id", _MISSING) is None
             ):
                 return refuse("chain_set_presented_as_one", None)
@@ -249,7 +252,8 @@ def _evaluate_held_chain(
     )
     if not current.ok:
         return undecided(current.code, result.state)
-    records = cast(tuple[_ScopeRecord, ...], verified.records)
+    # Scope is read from the registered records, not from the handle's public view.
+    records = cast(tuple[_ScopeRecord, ...], current.records)
 
     # Scope. The leaf's grants are what the chain's own narrowing has already
     # reduced the root's grants to, which verification above established.
@@ -297,8 +301,11 @@ def _admit_budget(
         )
     except Exception:  # noqa: BLE001 - caller callbacks must fail closed
         return undecided("spend_ledger_unavailable", result.state)
-    reservation_code: object = getattr(reservation, "code", None)
-    ok = getattr(reservation, "ok", None)
+    try:
+        reservation_code: object = getattr(reservation, "code", None)
+        ok = getattr(reservation, "ok", None)
+    except Exception:  # noqa: BLE001 - caller results must fail closed
+        return undecided("spend_ledger_unavailable", result.state)
     if type(reservation_code) is not str:
         return undecided("spend_ledger_unavailable", result.state)
     if ok is not True:

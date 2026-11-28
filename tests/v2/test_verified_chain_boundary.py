@@ -342,11 +342,12 @@ def test_all_exposed_data_is_immutable_and_consumption_cannot_issue_handles():
         with pytest.raises((AttributeError, TypeError)):
             mutate()
     consumed = consume_verified_authority_chain(chain, f.verifier, now=lambda: NOW)
-    assert (
-        consumed.ok
-        and consumed.records is chain.records
-        and consumed.context is chain.context
-    )
+    assert consumed.ok
+    assert consumed.records == chain.records and consumed.context == chain.context
+    # The handle's view, the consumed view and the registry are separate objects.
+    assert consumed.records is not chain.records
+    assert consumed.records[0] is not chain.records[0]
+    assert consumed.context is not chain.context
     refused(ledger(f), consumed)
 
 
@@ -800,3 +801,98 @@ def test_authorized_fallback_reserves_retained_handles_without_reverification():
     }
     for record in f.records:
         assert store.counter(record["delegation_id"])["reserved"] == "25"
+
+
+def test_comparison_never_exposes_verified_record_storage():
+    f = fixture()
+    chain = handle(f)
+    seen = []
+
+    class Probe:
+        def __eq__(self, other):
+            seen.append(type(other).__name__)
+            if isinstance(other, dict):
+                other.clear()
+            return False
+
+        __hash__ = object.__hash__
+
+    for record in chain.records:
+        assert (record == Probe()) is False
+        assert (record["authority"] == Probe()) is False
+        assert (record["authority"]["spend"] == Probe()) is False
+    assert "dict" not in seen
+    assert store_reserves(f, chain)
+
+
+def store_reserves(f, chain):
+    return ledger(f).reserve(chain, REF, UNIT, "25").code == "RESERVED"
+
+
+def test_public_view_changes_do_not_reach_consumption():
+    f = fixture()
+    chain = handle(f)
+    object.__setattr__(chain.context, "valid_until", "2099-01-01T00:00:00.000Z")
+    object.__setattr__(chain.context, "verified_at", "2000-01-01T00:00:00.000Z")
+    consumed = consume_verified_authority_chain(chain, f.verifier, now=lambda: END)
+    assert not consumed.ok and consumed.code == "AUTHORITY_STALE"
+    first = consume_verified_authority_chain(chain, f.verifier, now=lambda: NOW)
+    assert first.ok
+    object.__setattr__(first.context, "valid_until", "2099-01-01T00:00:00.000Z")
+    again = consume_verified_authority_chain(chain, f.verifier, now=lambda: END)
+    assert not again.ok and again.code == "AUTHORITY_STALE"
+
+
+def test_reserver_result_properties_that_raise_leave_selection_undecided():
+    f = fixture()
+
+    class Result:
+        @property
+        def code(self):
+            raise RuntimeError("code read")
+
+        @property
+        def ok(self):
+            raise RuntimeError("ok read")
+
+    class Reserver:
+        def reserve(self, chain, ref, unit, amount):
+            return Result()
+
+    result = select_chain_for_action(
+        held=[HeldChain("one", f.records)],
+        required_grants=["commerce:checkout"],
+        verifier=f.verifier,
+        required_spend=RequiredSpendV1(UNIT, "25", REF),
+        reserve_budget=Reserver(),
+    )
+    assert not result.selected
+    assert [e.code for e in result.evaluations] == ["spend_ledger_unavailable"]
+
+
+def test_presentation_check_runs_no_caller_key_equality():
+    f = fixture()
+    ran = []
+    armed = [False]
+
+    class Key:
+        def __hash__(self):
+            return hash("parent_delegation_id")
+
+        def __eq__(self, other):
+            if not armed[0]:
+                return False
+            ran.append(True)
+            raise RuntimeError("caller equality ran")
+
+    # Without the real string key, a lookup for it reaches the colliding key.
+    member = {k: v for k, v in f.records[1].items() if k != "parent_delegation_id"}
+    member[Key()] = None
+    armed[0] = True
+    result = select_chain_for_action(
+        held=[HeldChain("one", [f.records[0], member])],
+        required_grants=["commerce:checkout"],
+        verifier=f.verifier,
+    )
+    assert ran == []
+    assert not result.selected

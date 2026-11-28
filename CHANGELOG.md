@@ -11,6 +11,8 @@
 - Chain selection without a spend requirement no longer reports `scope_covered` for a chain that expired before its verification completed. It checks the handle at the verification completion time and reports `AUTHORITY_STALE` as undecided. TypeScript has the same correction.
 - A maximum verification age of an unexpected type is refused with `AUTHORITY_STALE` without running any caller equality code.
 - The consumer clock runs under the ledger lock and must not call back into the same ledger.
+- Verified records are `FrozenMapping` objects instead of `types.MappingProxyType`, whose comparison hands the backing `dict` to the other operand. The registry keeps records and context separate from the handle's public view, and consumption returns copies.
+- Chain selection checks dictionary key types before its presentation lookup and reads a custom reserver's result inside the exception guard, so neither runs caller code unguarded.
 - See [MIGRATION.md](MIGRATION.md). The package version remains unchanged pending a human release decision.
 
 ## 4.3.2 (2026-11-28)

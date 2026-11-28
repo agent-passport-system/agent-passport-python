@@ -6,7 +6,7 @@ Python port of the TypeScript SDK's src/v2/authority-delegation/types.ts.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from typing import Literal, Union
 
@@ -95,6 +95,57 @@ class AuthorityDelegationError(ValueError):
 FrozenJSON = Union[  # noqa: UP007 - recursive alias on Python 3.10
     str, int, float, bool, None, Mapping[str, "FrozenJSON"], tuple["FrozenJSON", ...]
 ]
+
+
+class FrozenMapping(Mapping[str, "FrozenJSON"]):
+    """Read-only mapping for verified record data.
+
+    ``types.MappingProxyType`` hands its backing ``dict`` to the other operand's
+    ``__eq__`` during comparison, which lets ordinary ``==`` rewrite verified data.
+    This mapping compares equal only to another ``FrozenMapping`` and never passes
+    its storage to caller code.
+    """
+
+    __slots__ = ("_FrozenMapping__items",)
+    __items: dict[str, FrozenJSON]
+
+    def __init__(self, items: dict[str, FrozenJSON]) -> None:
+        object.__setattr__(self, "_FrozenMapping__items", items)
+
+    def __getitem__(self, key: str) -> FrozenJSON:
+        if type(key) is not str:
+            raise KeyError(key)
+        return self.__items[key]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(tuple(self.__items))
+
+    def __len__(self) -> int:
+        return len(self.__items)
+
+    def __contains__(self, key: object) -> bool:
+        return type(key) is str and key in self.__items
+
+    def __eq__(self, other: object) -> bool:
+        if type(other) is FrozenMapping:
+            return self.__items == other.__items
+        return NotImplemented
+
+    __hash__ = None  # type: ignore[assignment]
+
+    def __setattr__(self, name: str, value: object) -> None:
+        raise AttributeError("FrozenMapping is read-only")
+
+    def __delattr__(self, name: str) -> None:
+        raise AttributeError("FrozenMapping is read-only")
+
+    def __repr__(self) -> str:
+        return f"FrozenMapping({self.__items!r})"
+
+    def __reduce__(self) -> tuple[object, tuple[object, ...]]:
+        return FrozenMapping, (dict(self.__items),)
+
+
 VerifiedRecords = tuple[Mapping[str, FrozenJSON], ...]
 VerificationKeyResolver = Callable[[str, str, str], object]
 
