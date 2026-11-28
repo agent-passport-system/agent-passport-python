@@ -432,8 +432,25 @@ def _failure(code: str, message: str) -> AuthorityFailure:
     return AuthorityFailure(code=code, message=message)
 
 
-def validate_authority_delegation_shape(value) -> list[AuthorityFailure]:
-    """Closed-schema and canonical-value validation for an in-memory decoded record."""
+def child_not_before_predates_issued_at(parent_delegation_id, issued_at, not_before) -> bool:
+    """Section 4.3 child issuance time rule: a record whose parent_delegation_id is
+    not None must not take effect before its own issued_at. A root may."""
+    return (
+        parent_delegation_id is not None
+        and is_canonical_timestamp(issued_at)
+        and type(not_before) is str
+        and not_before < issued_at
+    )
+
+
+def validate_authority_delegation_shape(value, *, child_issuance_time: bool = True) -> list[AuthorityFailure]:
+    """Closed-schema and canonical-value validation for an in-memory decoded record.
+
+    ``child_issuance_time`` (default True) checks a non-root record's not_before
+    against its issued_at here. The chain verifier passes False and applies the rule
+    in its child issuance time phase, as draft-pidlisnyi-aps-04 section 4.3 places it
+    there.
+    """
     top = _record(value)
     if top is None:
         return [_failure("SCHEMA_INVALID", "delegation must be an exact closed v1 object")]
@@ -572,10 +589,8 @@ def validate_authority_delegation_shape(value) -> list[AuthorityFailure]:
         failures.append(_failure("NONCANONICAL_VALUE", "time bounds must be canonical UTC milliseconds"))
     elif time_facet["not_before"] >= time_facet["not_after"]:
         failures.append(_failure("SCHEMA_INVALID", "time window must be non-empty"))
-    elif (
-        top["parent_delegation_id"] is not None
-        and is_canonical_timestamp(top.get("issued_at"))
-        and time_facet["not_before"] < top["issued_at"]
+    elif child_issuance_time and child_not_before_predates_issued_at(
+        top["parent_delegation_id"], top.get("issued_at"), time_facet["not_before"]
     ):
         # The rule binds a delegated child only (draft section 3.2 lines
         # 536-537): "A child's not_before MUST NOT predate its issued_at". A
