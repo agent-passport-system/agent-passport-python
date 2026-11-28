@@ -2255,7 +2255,11 @@ class TestRootNotBeforeMayPredateIssuedAt:
 
         assert record["authority"]["time"]["not_before"] == "2025-12-31T00:00:00.000Z"
 
-    def test_child_with_not_before_before_its_issued_at_stays_invalid_at_index_1(self):
+    # This child is edited after signing and its delegation_id is not recomputed, so it
+    # has two faults. Section 4.3 is phase-major: the delegation_id phase comes before
+    # the child issuance time phase, so ID_MISMATCH decides. The rule alone, on a
+    # signed child, is covered in test_authority_delegation_phase_order.py.
+    def test_unsigned_child_with_not_before_before_its_issued_at_reports_the_earlier_delegation_id_phase(self):
         chain = _Chain()
         bad_child = copy.deepcopy(chain.child)
         # The child's own issued_at is 2026-01-01T00:05:00.000Z; back its
@@ -2271,7 +2275,7 @@ class TestRootNotBeforeMayPredateIssuedAt:
         )
 
         assert result.state == "invalid"
-        assert [item.code for item in result.failures] == ["SCHEMA_INVALID"]
+        assert [item.code for item in result.failures] == ["ID_MISMATCH"]
         assert result.failures[0].index == 1
 
     def test_root_with_an_empty_time_window_stays_schema_invalid(self):

@@ -18,7 +18,11 @@ import re
 
 from .canonical import authority_delegation_body, compute_authority_delegation_id, verify_authority_delegation_signature
 from .compare import compare_authority
-from .schema import is_canonical_timestamp, validate_authority_delegation_shape
+from .schema import (
+    child_not_before_predates_issued_at,
+    is_canonical_timestamp,
+    validate_authority_delegation_shape,
+)
 from .types import AuthorityFailure, AuthorityValidationResult, KEY_RESOLUTION_OUTCOME_CODES
 
 
@@ -209,7 +213,9 @@ def verify_authority_delegation_chain(
 
     # Phase 1: closed schema and canonical values, for every record.
     for i in range(n):
-        failures = tuple(_indexed(item, i) for item in validate_authority_delegation_shape(chain[i]))
+        failures = tuple(
+            _indexed(item, i) for item in validate_authority_delegation_shape(chain[i], child_issuance_time=False)
+        )
         if failures:
             return _result(_shape_state(failures), failures)
 
@@ -327,6 +333,18 @@ def verify_authority_delegation_chain(
                 "invalid",
                 (AuthorityFailure(
                     code="ISSUED_AT_OUTSIDE_PARENT", message="child was issued outside parent validity window", index=i,
+                ),),
+            )
+        # Section 4.3 places the not_before rule in this phase, not in the schema
+        # phase, so an earlier-phase fault (an unreachable key, an untrusted root)
+        # decides first.
+        if child_not_before_predates_issued_at(
+            chain[i]["parent_delegation_id"], issued_at, chain[i]["authority"]["time"]["not_before"]
+        ):
+            return _result(
+                "invalid",
+                (AuthorityFailure(
+                    code="SCHEMA_INVALID", message="time.not_before cannot predate issued_at", index=i,
                 ),),
             )
 

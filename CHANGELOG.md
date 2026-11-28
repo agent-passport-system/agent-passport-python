@@ -5,6 +5,7 @@
 ### Behavior change
 
 - `InMemoryAuthorityBudgetLedger.reserve`: under an `action_ref` whose reservation was cancelled, a request with a different unit, amount or set of bounded ancestors now returns `CONFLICT`, as draft-pidlisnyi-aps-04 section 4.4 requires. Earlier releases treated any request after cancellation as a fresh reservation. A request with the same footprint still reserves again, with every limit checked against the current counters. The ancestor set is compared without regard to order. A failed reserve leaves every counter and reservation unchanged.
+- `verify_authority_delegation_chain` applies the rule that a non-root record's `not_before` must not predate its `issued_at` in the child issuance time phase, as draft-pidlisnyi-aps-04 section 4.3 orders it, instead of in the schema phase. A chain with this fault and an earlier-phase fault now reports the earlier one: an unreachable signing key or a trust policy that cannot decide gives `indeterminate`, an untrusted root gives `ROOT_UNTRUSTED`, a recomputed `delegation_id` mismatch gives `ID_MISMATCH`. Earlier releases reported `invalid` `SCHEMA_INVALID` in all of these cases. A chain with only this fault still reports `invalid` `SCHEMA_INVALID` at the child's index. `validate_authority_delegation_shape` keeps checking the rule by default and takes `child_issuance_time=False` to defer it. This mirrors the same change in the TypeScript SDK.
 
 ## 4.3.0 (2026-10-14)
 
