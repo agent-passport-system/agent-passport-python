@@ -100,11 +100,29 @@ had already ended when verification completed. The ledger refuses such a handle 
 `AUTHORITY_STALE`. Chain selection without a spend requirement also checks the handle
 at `verified_at` and reports `AUTHORITY_STALE` as undecided instead of `scope_covered`.
 
-Verified records are `FrozenMapping` objects and tuples. A `FrozenMapping` compares
-equal only to another `FrozenMapping`, so convert it to a `dict` before comparing it
-with one. The registry keeps its own copies of the records and context, and
+Verified records are `FrozenMapping` objects and tuples, nested to any depth. A
+`FrozenMapping` compares equal to another `FrozenMapping` with equal contents. Compared
+with any other object it returns `NotImplemented`, so Python then asks the other
+operand, which may have its own equality. A `FrozenMapping` never passes its storage
+to that code. `dict(record)` converts only the top level, and nested values stay
+`FrozenMapping` objects and tuples. To get plain JSON-shaped data, convert recursively,
+for example:
+
+```python
+from collections.abc import Mapping
+
+def to_plain(value):
+    if isinstance(value, Mapping):
+        return {key: to_plain(item) for key, item in value.items()}
+    if isinstance(value, tuple):
+        return [to_plain(item) for item in value]
+    return value
+```
+
+The registry keeps its own copies of the records and context, and
 `consume_verified_authority_chain` returns fresh copies, so changes to the handle's
-public view do not change what is checked or reserved.
+public view do not change what is checked or reserved. Python privacy is still
+conventional, as described below.
 
 The ledger reads its consumer clock while holding its own lock. A `now` callback must
 return the time and nothing else. It must not call back into the same ledger, which

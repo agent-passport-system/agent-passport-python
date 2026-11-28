@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `FrozenMapping`, the read-only mapping type of verified records, is exported from the package root and from `agent_passport.v2.authority_delegation`.
+- A CI job builds the wheel, installs it into a fresh environment and runs `scripts/verify_installed_wheel.py` from outside the source tree, covering the verified-chain budget API as a consumer imports it.
+
+### Documentation
+
+- MIGRATION.md states how `FrozenMapping` comparison works and shows a recursive conversion to plain data, since `dict()` converts only the top level.
+
 ## 5.0.0 (2026-11-28)
 
 ### Breaking change
