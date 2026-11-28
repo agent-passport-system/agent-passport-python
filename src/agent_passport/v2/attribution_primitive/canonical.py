@@ -9,6 +9,8 @@ import re
 from datetime import datetime, timezone
 from typing import Any, List, Union
 
+from ..._time import parse_rfc3339
+
 from ...canonical import (
     canonicalize,
     canonicalize_for_write,
@@ -53,12 +55,25 @@ def to_weight_string(value) -> str:
 
 
 def assert_canonical_timestamp(ts: str) -> None:
-    """Spec §2.5 — ISO-8601 UTC with millisecond precision and trailing Z."""
-    if not isinstance(ts, str) or not _ISO_8601_MS.match(ts):
+    """Spec §2.5: ISO-8601 UTC with millisecond precision and trailing Z,
+    naming a real instant (fields in range, no hour 24, no second 60)."""
+    canonical_timestamp_ms(ts)
+
+
+def canonical_timestamp_ms(ts: str) -> int:
+    """Validate as :func:`assert_canonical_timestamp` does and return the
+    instant in milliseconds. Raises ValueError on anything else."""
+    parsed = (
+        parse_rfc3339(ts)
+        if isinstance(ts, str) and _ISO_8601_MS.match(ts)
+        else None
+    )
+    if parsed is None or parsed.ms is None:
         raise ValueError(
             f"attribution-primitive: timestamp {ts!r} must be ISO-8601 UTC "
-            "with millisecond precision and trailing Z (§2.5)"
+            "with millisecond precision and trailing Z, naming a real instant (§2.5)"
         )
+    return parsed.ms
 
 
 def canonical_timestamp(now: datetime = None) -> str:

@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.3.2 (2026-11-28)
+
+### Corrections
+
+- Attribution and settlement timestamps are checked as real instants, not shape only. `assert_canonical_timestamp` rejects a value such as `2026-01-01T00:00:99.000Z` or day `32`. `verify_settlement_record` and `verify_attribution_primitive` report such a value as `MALFORMED` instead of raising, `aggregate_attribution_primitives` and `construct_attribution_primitive` refuse it, and `verify_settlement_record` requires each axis period to equal the record period. Earlier releases already refused these values, but by raising an error. This matches the TypeScript SDK 8.2.2.
+
 ## 4.3.1 (2026-11-28)
 
 ### Timestamp conformance correction
