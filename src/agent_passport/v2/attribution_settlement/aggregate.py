@@ -310,6 +310,7 @@ def aggregate_attribution_primitives(
 
     issued = issued_at if issued_at is not None else _now_iso_ms()
     assert_canonical_timestamp(issued)
+    assert_canonical_timestamp(issued)
 
     return {
         "schema": "aps.settlement.v1",

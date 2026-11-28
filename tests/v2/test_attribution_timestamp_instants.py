@@ -89,3 +89,12 @@ def test_verify_reports_malformed_input_receipt(bad):
     v = _verify(FIXTURE["expected_record"], receipts)
     assert v["valid"] is False
     assert v["reason"] == "MALFORMED"
+
+
+@pytest.mark.parametrize("bad", NOT_INSTANTS)
+def test_aggregate_refuses_issued_at(bad):
+    with pytest.raises(ValueError, match="real instant"):
+        aggregate_attribution_primitives(
+            FIXTURE["input_receipts"], FIXTURE["period"],
+            gateway_did=FIXTURE["gateway_did"], issued_at=bad,
+        )
