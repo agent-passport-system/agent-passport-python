@@ -1,7 +1,6 @@
-# Proposed 5.0.0 API, verified chains for budget reservations
+# 5.0.0, verified chains for budget reservations
 
 This is a breaking API change matching the TypeScript 9.0.0 budget boundary.
-The version in `pyproject.toml` remains 4.3.2 until a human decides the release.
 
 Share one configured verifier between verification, chain selection and the ledger.
 Replace record list arguments to `reserve` with a handle from successful verification.

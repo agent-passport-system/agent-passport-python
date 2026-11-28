@@ -158,6 +158,6 @@ pytest tests/
 Apache-2.0
 
 
-Budget callers migrating to the proposed 5.0.0 API should follow
+Budget callers migrating to the 5.0.0 API should follow
 [MIGRATION.md](MIGRATION.md). Reservations now require a handle issued by the
 same configured verifier used by the ledger.
