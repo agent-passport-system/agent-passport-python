@@ -50,12 +50,15 @@ def verify_attribution_projection(projection: AttributionProjection, issuer_publ
     if computed.hex() != projection["merkle_root"].lower():
         return {"valid": False, "reason": "MERKLE_MISMATCH"}
 
-    envelope = envelope_bytes({
-        "action_ref": projection["action_ref"],
-        "merkle_root": projection["merkle_root"],
-        "issuer": projection["issuer"],
-        "timestamp": projection["timestamp"],
-    })
+    try:
+        envelope = envelope_bytes({
+            "action_ref": projection["action_ref"],
+            "merkle_root": projection["merkle_root"],
+            "issuer": projection["issuer"],
+            "timestamp": projection["timestamp"],
+        })
+    except (ValueError, TypeError):
+        return {"valid": False, "reason": "MALFORMED"}
     try:
         ok = ed25519_verify(envelope, projection["signature"], issuer_public_key_hex)
     except Exception:

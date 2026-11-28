@@ -61,6 +61,14 @@ def _malformed(record) -> str:
             return f"axes.{tag} required"
         if axis.get("axis") != tag:
             return f"axes.{tag}.axis mismatch"
+        ap = axis.get("period")
+        if (
+            not isinstance(ap, dict)
+            or ap.get("t0") != period["t0"]
+            or ap.get("t1") != period["t1"]
+            or ap.get("period_id") != period.get("period_id")
+        ):
+            return f"axes.{tag}.period must equal period"
         if not isinstance(axis.get("axis_merkle_root"), str) or not _HEX64.match(axis["axis_merkle_root"]):
             return f"axes.{tag}.axis_merkle_root must be 64-char hex"
         if not isinstance(axis.get("total_actions"), int) or axis["total_actions"] < 0:

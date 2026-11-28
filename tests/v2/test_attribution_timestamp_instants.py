@@ -98,3 +98,21 @@ def test_aggregate_refuses_issued_at(bad):
             FIXTURE["input_receipts"], FIXTURE["period"],
             gateway_did=FIXTURE["gateway_did"], issued_at=bad,
         )
+
+
+def test_verify_reports_malformed_axis_period():
+    import copy
+    rec = copy.deepcopy(FIXTURE["expected_record"])
+    tag = next(iter(rec["axes"]))
+    rec["axes"][tag]["period"]["t0"] = "2026-02-30T00:00:00.000Z"
+    v = _verify(rec, None)
+    assert v["valid"] is False
+    assert v["reason"] == "MALFORMED"
+
+
+@pytest.mark.parametrize("bad", NOT_INSTANTS + ["not-a-date"])
+def test_attribution_verify_returns_malformed_instead_of_raising(bad):
+    from agent_passport.v2.attribution_primitive import verify_attribution_primitive
+    r = dict(FIXTURE["input_receipts"][0], timestamp=bad)
+    v = verify_attribution_primitive(r, FIXTURE["gateway_public_key"])
+    assert v["valid"] is False
