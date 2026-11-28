@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
 from ...canonical import canonicalize, canonicalize_for_write
-from ..attribution_primitive.canonical import assert_canonical_timestamp
+from ..attribution_primitive.canonical import assert_canonical_timestamp, canonical_timestamp_ms
 from .merkle import (
     build_merkle_root,
     empty_axis_merkle_root,
@@ -236,12 +236,8 @@ def _assert_period(period: SettlementPeriod) -> None:
 
 
 def _parse_ms(ts: str) -> int:
-    # The canonical timestamp regex guarantees shape; fromisoformat does
-    # not accept the trailing Z before Python 3.11, so we strip it.
-    trimmed = ts[:-1] if ts.endswith("Z") else ts
-    dt = datetime.fromisoformat(trimmed).replace(tzinfo=timezone.utc)
-    # .timestamp() already includes microseconds; round to integer ms.
-    return round(dt.timestamp() * 1000)
+    # Strict: shape plus a real instant, through the shared RFC 3339 parser.
+    return canonical_timestamp_ms(ts)
 
 
 def _now_iso_ms() -> str:
