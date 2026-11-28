@@ -14,7 +14,11 @@ import hashlib
 import json
 from pathlib import Path
 
-from agent_passport.v2.authority_delegation import InMemoryAuthorityBudgetLedger
+from agent_passport.v2.authority_delegation import (
+    AuthorityVerifierConfig,
+    InMemoryAuthorityBudgetLedger,
+    create_authority_chain_verifier,
+)
 from agent_passport.v2.chain_selection import (
     CHAIN_SELECTION_EVALUATION_CODES,
     CHAIN_SELECTION_FAILURE_CODES,
@@ -67,16 +71,15 @@ def _spend_for(case):
 
 
 def _run(case):
-    shared = dict(
-        required_grants=case["required_grants"],
-        required_spend=_spend_for(case),
-        now=VECTORS["now"],
-        resolve_verification_key=lambda _issuer, method, _at: VECTORS["verification_keys"].get(method),
-        trust_root=lambda _root: True,
-        resolve_revocation=_resolver_for(case),
-        # A fresh ledger per case, so a reservation never leaks between cases.
-        reserve_budget=None if case["ledger"] == "none" else InMemoryAuthorityBudgetLedger(),
-    )
+    verifier = create_authority_chain_verifier(AuthorityVerifierConfig(
+        "selection-vectors", "test-active", lambda: VECTORS["now"],
+        lambda _issuer, method, _at: VECTORS["verification_keys"].get(method),
+        lambda _root: True, _resolver_for(case),
+    ))
+    shared = {
+        "required_grants": case["required_grants"], "required_spend": _spend_for(case), "verifier": verifier,
+        "reserve_budget": None if case["ledger"] == "none" else InMemoryAuthorityBudgetLedger(verifier, now=lambda: VECTORS["now"]),
+    }
     if case["api"] == "selectChainForAction":
         return select_chain_for_action(_held_for(case), **shared)
     return select_with_fallback(

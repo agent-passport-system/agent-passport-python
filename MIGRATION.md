@@ -1,0 +1,106 @@
+# Proposed 5.0.0 API, verified chains for budget reservations
+
+This is a breaking API change matching the TypeScript 9.0.0 budget boundary.
+The version in `pyproject.toml` remains 4.3.2 until a human decides the release.
+
+Share one configured verifier between verification, chain selection and the ledger.
+Replace record list arguments to `reserve` with a handle from successful verification.
+
+```python
+from agent_passport import (
+    AuthorityVerifierConfig,
+    InMemoryAuthorityBudgetLedger,
+    create_authority_chain_verifier,
+    verify_authority_chain_for_budget,
+)
+
+verifier = create_authority_chain_verifier(AuthorityVerifierConfig(
+    policy_id="application-policy-v1",
+    revocation_source_id="application-revocations",
+    now=clock,  # Callable returning canonical UTC millisecond timestamps
+    resolve_verification_key=resolve_verification_key,
+    trust_root=trust_root,
+    resolve_revocation=resolve_revocation,
+))
+ledger = InMemoryAuthorityBudgetLedger(verifier, now=clock)
+checked = verify_authority_chain_for_budget(raw_chain, verifier)
+if checked.ok:
+    reservation = ledger.reserve(checked.chain, action_ref, unit, amount_string)
+else:
+    validation = checked.result
+```
+
+`AuthorityVerifierConfig` captures `policy_id`, `revocation_source_id`, `now`,
+`resolve_verification_key`, `trust_root` and `resolve_revocation` once.
+The key resolver receives issuer, verification method and historical issuance time.
+Trust and revocation callbacks receive mutable copies of records. Create a new
+verifier when replacing policy, clock or callbacks. Equal policy and source
+identifiers do not make two verifier identities interchangeable.
+
+`select_chain_for_action` and `select_with_fallback` now take `verifier=` instead
+of `now=`, `resolve_verification_key=`, `trust_root=` and `resolve_revocation=`.
+Selection checks scope on the verified snapshot and reserves using the exact same
+handle, without verification again. Boundary refusals produce an undecided
+selection. Ordinary selection still stops on the first scope-covered chain.
+Authorized fallback retains its existing explicit switch behavior.
+
+Handles expose `records` as tuples and read-only mappings, and `context` as frozen
+records. Caller edits and callback edits do not change the registered data.
+Constructing a `VerifiedAuthorityChain`, copying it with `copy.copy` or
+`copy.deepcopy`, and a pickle round trip all produce unregistered objects.
+Deserialized dictionaries, wrapped objects and handles from another module
+instance also fail membership. To transport records, convert the tuples and
+mappings to plain JSON data and verify the records locally after decoding.
+The result-only `verify_authority_delegation_chain` retains its existing output
+and does not issue a handle.
+
+Custom `AuthorityBudgetReserver` implementations accept `VerifiedAuthorityChain`
+and call the following helper before checking arguments, returning idempotent
+success or changing state.
+
+```python
+from agent_passport import BudgetOperationResult, consume_verified_authority_chain
+
+consumed = consume_verified_authority_chain(candidate, verifier, now=clock)
+if not consumed.ok:
+    return BudgetOperationResult(ok=False, code=consumed.code)
+records = consumed.records
+```
+
+Use only the helper's registered immutable records after success. The returned
+consumption result is not a new handle.
+
+The ledger constructor and consumption helper accept keyword-only `now` and
+`max_verification_age_ms`. The default consumer clock returns the current UTC
+millisecond timestamp. No age limit applies unless configured. An age exactly at
+the limit is allowed. Negative or nonfinite maximum ages are refused.
+
+Refusal checks run in this order and do not change ledger state.
+
+1. An unregistered object returns `AUTHORITY_UNVERIFIED`, before reading candidate
+   properties or the consumer clock.
+2. A handle from another verifier returns `AUTHORITY_CONTEXT_MISMATCH`, before
+   reading the consumer clock.
+3. An invalid or throwing clock, time before verification completion, time outside
+   `[valid_from, valid_until)`, or an exceeded maximum verification age returns
+   `AUTHORITY_STALE`.
+4. Arguments, footprint, idempotency and budget limits follow these checks,
+   including on retries of an existing action.
+
+`evaluated_at` is evaluation time and `verified_at` is completion time. The
+validity window intersects all chain members. `revocation_check.started_at` and
+`completed_at` record observed query times. `source_as_of` and `source_revision`
+remain `None` because the resolver supplies neither. These timestamps establish
+no revocation source freshness assurance. Verify current authority and revocation
+again before dispatch. `mark_dispatched` does not verify authority.
+
+Python privacy is conventional. Module registries and frozen objects enforce the
+supported API boundary, including copy and pickle refusal. Python cannot match
+JavaScript private fields or TypeScript's compile-time readonly guarantees against
+code deliberately using module internals, monkeypatching or `object.__setattr__`.
+This API is not an isolation boundary against hostile code in the same interpreter.
+
+Historical cross-language vector bytes remain unchanged. Their old budget results
+are replayed through verified handles using the recorded signing keys. The TypeScript
+vector generator remains a historical source tool for its pinned pre-9.0.0 API.
+The Lean F7 replay now applies its verifier and raw-record refusal checks.

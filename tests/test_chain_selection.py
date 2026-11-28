@@ -14,7 +14,9 @@ import hashlib
 import agent_passport
 from agent_passport.crypto import public_key_from_private
 from agent_passport.v2.authority_delegation import (
+    AuthorityVerifierConfig,
     InMemoryAuthorityBudgetLedger,
+    create_authority_chain_verifier,
     issue_authority_delegation,
 )
 from agent_passport.v2.chain_selection import (
@@ -58,12 +60,11 @@ def mint(grants, ceiling, nonce):
 
 
 def options(resolve_revocation=None):
-    return dict(
-        now=NOW,
-        resolve_verification_key=lambda _issuer, method, _at: PUBLIC_KEY if method == VM else None,
-        trust_root=lambda _root: True,
-        resolve_revocation=resolve_revocation or (lambda _delegation: "active"),
-    )
+    return {"verifier": create_authority_chain_verifier(AuthorityVerifierConfig(
+        "selection-unit", "test-active", lambda: NOW,
+        lambda _issuer, method, _at: PUBLIC_KEY if method == VM else None,
+        lambda _root: True, resolve_revocation or (lambda _delegation: "active"),
+    ))}
 
 
 def test_the_selection_surface_is_importable_from_the_package_root():
@@ -77,13 +78,14 @@ def test_the_selection_surface_is_importable_from_the_package_root():
 def test_a_refused_selection_reserves_nothing_against_any_chain():
     a = mint(["resource1:read"], "5", "00000000000000000000000000000001")
     b = mint(["resource1:read"], "5", "00000000000000000000000000000002")
-    ledger = InMemoryAuthorityBudgetLedger()
+    opts = options()
+    ledger = InMemoryAuthorityBudgetLedger(opts["verifier"], now=lambda: NOW)
     outcome = select_chain_for_action(
         [HeldChain("a", [a]), HeldChain("b", [b])],
         required_grants=["resource1:read"],
         required_spend=RequiredSpendV1(unit=UNIT, amount="8", action_ref="a" * 64),
         reserve_budget=ledger,
-        **options(),
+        **opts,
     )
     assert outcome.selected is False
     # Neither chain's counter moved: a refusal is not a partial reservation, and
@@ -96,13 +98,14 @@ def test_a_refused_selection_reserves_nothing_against_any_chain():
 def test_a_selection_reserves_against_exactly_one_chain():
     a = mint(["resource1:read"], "5", "00000000000000000000000000000003")
     b = mint(["resource1:read"], "5", "00000000000000000000000000000004")
-    ledger = InMemoryAuthorityBudgetLedger()
+    opts = options()
+    ledger = InMemoryAuthorityBudgetLedger(opts["verifier"], now=lambda: NOW)
     outcome = select_chain_for_action(
         [HeldChain("a", [a]), HeldChain("b", [b])],
         required_grants=["resource1:read"],
         required_spend=RequiredSpendV1(unit=UNIT, amount="4", action_ref="b" * 64),
         reserve_budget=ledger,
-        **options(),
+        **opts,
     )
     assert outcome.selected is True
     assert outcome.chain_id == "a"

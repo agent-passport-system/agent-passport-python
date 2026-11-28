@@ -31,9 +31,11 @@ from agent_passport import (
     BOUND_STATES,
     FULFILMENT_REASON_CODES,
     AuthorityBoundError,
+    AuthorityVerifierConfig,
     InMemoryAuthorityBudgetLedger,
     assess_fulfilment,
     compute_authority_exhaustion_id,
+    create_authority_chain_verifier,
     evaluate_bound,
     is_purpose_permitted,
     issue_authority_bound_fulfilment,
@@ -359,7 +361,11 @@ def test_the_budget_kind_reads_the_ledger_counter_shape_rather_than_one_of_its_o
     reimplements it. draft-03 section 3.4 states the rule, verbatim: "Signatures establish
     static limits; they do not establish the current cumulative total."
     """
-    ledger = InMemoryAuthorityBudgetLedger()
+    verifier = create_authority_chain_verifier(AuthorityVerifierConfig(
+        "bounds", "unused", lambda: "2026-09-23T10:00:00.000Z",
+        lambda *_: None, lambda _: False, lambda _: "unknown",
+    ))
+    ledger = InMemoryAuthorityBudgetLedger(verifier)
     counter = ledger.counter("sha256:" + "a" * 64)
     budget_case = next(v for v in VECTORS["evaluation_cases"] if v["bound"]["kind"] == "budget")
     # The empty ledger's counter is a valid input to evaluate_bound without translation.

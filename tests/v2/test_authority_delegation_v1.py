@@ -17,6 +17,7 @@ str/dict/list json.loads produces.
 
 from __future__ import annotations
 
+import ast
 import copy
 import json
 import random
@@ -30,13 +31,14 @@ from pathlib import Path
 import pytest
 from nacl.signing import SigningKey
 
-from agent_passport.v2.authority_delegation import schema as _schema_module
 from agent_passport.v2.authority_delegation import (
     AuthorityDelegationError,
+    AuthorityVerifierConfig,
     InMemoryAuthorityBudgetLedger,
     authority_delegation_body,
-    compute_authority_delegation_id_for_write,
     compare_authority,
+    compute_authority_delegation_id_for_write,
+    create_authority_chain_verifier,
     grants_are_canonical,
     is_canonical_timestamp,
     is_valid_scope_grant,
@@ -47,8 +49,11 @@ from agent_passport.v2.authority_delegation import (
     scope_narrows,
     sign_authority_delegation,
     validate_authority_delegation_shape,
+    verify_authority_chain_for_budget,
     verify_authority_delegation_chain,
+    verify_authority_delegation_signature,
 )
+from agent_passport.v2.authority_delegation import schema as _schema_module
 
 _PACKAGE_DIR = Path(__file__).parent.parent.parent / "src" / "agent_passport" / "v2" / "authority_delegation"
 _VECTORS_PATH = (
@@ -56,10 +61,34 @@ _VECTORS_PATH = (
 )
 
 
+_TEST_KEYS: list[str] = []
+
+
 def _keypair() -> tuple[str, str]:
     seed = secrets.token_bytes(32)
     signing_key = SigningKey(seed)
-    return seed.hex(), signing_key.verify_key.encode().hex()
+    public = signing_key.verify_key.encode().hex()
+    _TEST_KEYS.append(public)
+    return seed.hex(), public
+
+
+_BUDGET_NOW = lambda: "2026-01-01T00:05:00.000Z"
+_BUDGET_KEY_TABLE = {}
+_BUDGET_VERIFIER = create_authority_chain_verifier(AuthorityVerifierConfig(
+    "unit-budget", "test-active", _BUDGET_NOW,
+    lambda issuer, method, issued: _BUDGET_KEY_TABLE.get((issuer, method, issued)),
+    lambda _root: True, lambda _record: "active",
+))
+
+
+def _verified(records):
+    for record in records:
+        key = next(public for public in reversed(_TEST_KEYS)
+                   if verify_authority_delegation_signature(record, public))
+        _BUDGET_KEY_TABLE[(record["issuer"], record["verification_method"], record["issued_at"])] = key
+    checked = verify_authority_chain_for_budget(records, _BUDGET_VERIFIER)
+    assert checked.ok, checked.result
+    return checked.chain
 
 
 def _authority(**overrides) -> dict:
@@ -511,14 +540,14 @@ class TestBudgetLedgerConcurrency:
             ),
             seed,
         )
-        ledger = InMemoryAuthorityBudgetLedger()
+        ledger = InMemoryAuthorityBudgetLedger(_BUDGET_VERIFIER, now=_BUDGET_NOW)
         results: list = []
         results_lock = threading.Lock()
 
         def worker(thread_index: int) -> None:
             for call_index in range(50):
                 action_ref = f"{thread_index:02x}{call_index:062x}"
-                result = ledger.reserve([leaf], action_ref, "iso4217:USD:minor", "1")
+                result = ledger.reserve(_verified([leaf]), action_ref, "iso4217:USD:minor", "1")
                 with results_lock:
                     results.append(result)
 
@@ -535,10 +564,18 @@ class TestBudgetLedgerConcurrency:
 
 
 class TestNoWallClock:
-    def test_source_contains_no_wall_clock_calls(self):
+    def test_only_default_consumer_clock_reads_wall_clock(self):
         banned = ("datetime.now", "utcnow", "date.today", "time.time(", "time.monotonic(")
         for path in sorted(_PACKAGE_DIR.glob("*.py")):
             text = path.read_text(encoding="utf-8")
+            # The new consumer API explicitly defaults to wall time. All other
+            # verification and issuance paths still require supplied clocks.
+            if path.name == "verify.py":
+                tree = ast.parse(text)
+                default_clock = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "_utc_now")
+                assert "datetime.now" in ast.get_source_segment(text, default_clock)
+                tree.body.remove(default_clock)
+                text = ast.unparse(tree)
             for token in banned:
                 assert token not in text, f"{path.name} contains {token!r}"
 
@@ -653,10 +690,10 @@ class TestTrailingNewlineRejected:
 
     def test_reserve_action_ref_with_trailing_newline_is_conflict_and_counters_unchanged(self):
         leaf, _ = self._valid_root()
-        ledger = InMemoryAuthorityBudgetLedger()
+        ledger = InMemoryAuthorityBudgetLedger(_BUDGET_VERIFIER, now=_BUDGET_NOW)
         action_ref = "a" * 64 + "\n"
 
-        result = ledger.reserve([leaf], action_ref, "iso4217:USD:minor", "1")
+        result = ledger.reserve(_verified([leaf]), action_ref, "iso4217:USD:minor", "1")
 
         assert result.ok is False
         assert result.code == "CONFLICT"
@@ -875,16 +912,15 @@ class TestRevocationStrSubclassIsUnknown:
 
 
 class TestReserveChainTypeChecked:
-    """A verified_chain that is not a list or tuple must return CONFLICT
-    rather than raising out of len()/indexing."""
+    """Unregistered input returns AUTHORITY_UNVERIFIED without being inspected."""
 
-    def test_reserve_with_none_chain_returns_conflict(self):
-        ledger = InMemoryAuthorityBudgetLedger()
+    def test_reserve_with_none_chain_returns_unverified(self):
+        ledger = InMemoryAuthorityBudgetLedger(_BUDGET_VERIFIER, now=_BUDGET_NOW)
 
         result = ledger.reserve(None, "a" * 64, "iso4217:USD:minor", "1")
 
         assert result.ok is False
-        assert result.code == "CONFLICT"
+        assert result.code == "AUTHORITY_UNVERIFIED"
 
 
 class TestReserveUnitTypeChecked:
@@ -896,24 +932,24 @@ class TestReserveUnitTypeChecked:
     def test_non_string_unit_on_unbounded_chain_returns_conflict(self, bad_unit):
         seed, _ = _keypair()
         leaf = issue_authority_delegation(_root_body(), seed)
-        ledger = InMemoryAuthorityBudgetLedger()
+        ledger = InMemoryAuthorityBudgetLedger(_BUDGET_VERIFIER, now=_BUDGET_NOW)
         action_ref = "b" * 64
 
-        refused = ledger.reserve([leaf], action_ref, bad_unit, "1")
+        refused = ledger.reserve(_verified([leaf]), action_ref, bad_unit, "1")
         assert refused.ok is False
         assert refused.code == "CONFLICT"
 
-        retry = ledger.reserve([leaf], action_ref, "iso4217:USD:minor", "1")
+        retry = ledger.reserve(_verified([leaf]), action_ref, "iso4217:USD:minor", "1")
         assert retry.ok is True
         assert retry.code == "RESERVED"
 
     def test_string_unit_on_unbounded_chain_reserves_as_before(self):
         seed, _ = _keypair()
         leaf = issue_authority_delegation(_root_body(), seed)
-        ledger = InMemoryAuthorityBudgetLedger()
+        ledger = InMemoryAuthorityBudgetLedger(_BUDGET_VERIFIER, now=_BUDGET_NOW)
         action_ref = "c" * 64
 
-        result = ledger.reserve([leaf], action_ref, "iso4217:USD:minor", "1")
+        result = ledger.reserve(_verified([leaf]), action_ref, "iso4217:USD:minor", "1")
 
         assert result.ok is True
         assert result.code == "RESERVED"
@@ -1015,10 +1051,10 @@ class TestReserveRetriedAfterCancellation:
     @pytest.mark.parametrize("state", ["reserved", "dispatched", "committed", "cancelled"])
     def test_reservation_rejects_changed_footprint_in_every_state(self, state):
         parent, left, right = self._bounded_family()
-        ledger = InMemoryAuthorityBudgetLedger()
+        ledger = InMemoryAuthorityBudgetLedger(_BUDGET_VERIFIER, now=_BUDGET_NOW)
         action_ref = "a" * 64
         unit = "iso4217:USD:minor"
-        assert ledger.reserve([parent, left], action_ref, unit, "25").code == "RESERVED"
+        assert ledger.reserve(_verified([parent, left]), action_ref, unit, "25").code == "RESERVED"
         if state == "dispatched":
             assert ledger.mark_dispatched(action_ref).code == "DISPATCHED"
         if state == "committed":
@@ -1032,11 +1068,11 @@ class TestReserveRetriedAfterCancellation:
             ([parent], unit, "25"),
         ]:
             before = self._ledger_snapshot(ledger)
-            result = ledger.reserve(chain, action_ref, changed_unit, amount)
+            result = ledger.reserve(_verified(chain), action_ref, changed_unit, amount)
             assert (result.ok, result.code, result.state) == (False, "CONFLICT", state)
             assert self._ledger_snapshot(ledger) == before
 
-        retry = ledger.reserve([parent, left], action_ref, unit, "25")
+        retry = ledger.reserve(_verified([parent, left]), action_ref, unit, "25")
         assert (retry.ok, retry.code, retry.state) == (
             True, "RESERVED" if state == "cancelled" else "IDEMPOTENT",
             "reserved" if state == "cancelled" else state,
@@ -1049,47 +1085,49 @@ class TestReserveRetriedAfterCancellation:
 
     def test_cancelled_reservation_refuses_reordered_records_before_ancestor_set_comparison(self):
         parent, leaf, _ = self._bounded_family()
-        ledger = InMemoryAuthorityBudgetLedger()
+        ledger = InMemoryAuthorityBudgetLedger(_BUDGET_VERIFIER, now=_BUDGET_NOW)
         action_ref = "a" * 64
         unit = "iso4217:USD:minor"
-        assert ledger.reserve([parent, leaf], action_ref, unit, "25").code == "RESERVED"
+        assert ledger.reserve(_verified([parent, leaf]), action_ref, unit, "25").code == "RESERVED"
         assert ledger.cancel(action_ref).code == "CANCELLED"
 
         # A reordered list of the same records is not a valid root-to-leaf chain.
-        # reserve rejects its linkage before the footprint check. Order-insensitive
+        # Verification rejects its linkage and reserve refuses raw records. Order-insensitive
         # comparison matters only for implementations that pass ancestor sets directly.
         before = self._ledger_snapshot(ledger)
         result = ledger.reserve([leaf, parent], action_ref, unit, "25")
-        assert (result.ok, result.code, result.state) == (False, "CONFLICT", None)
+        checked = verify_authority_chain_for_budget([leaf, parent], _BUDGET_VERIFIER)
+        assert not checked.ok
+        assert (result.ok, result.code, result.state) == (False, "AUTHORITY_UNVERIFIED", None)
         assert self._ledger_snapshot(ledger) == before
 
     @pytest.mark.parametrize("competing_state", ["reserved", "committed"])
     def test_cancelled_retry_rechecks_limits_and_preserves_footprint_on_failure(self, competing_state):
         parent, leaf, _ = self._bounded_family()
-        ledger = InMemoryAuthorityBudgetLedger()
+        ledger = InMemoryAuthorityBudgetLedger(_BUDGET_VERIFIER, now=_BUDGET_NOW)
         action_ref = "a" * 64
         other = "b" * 64
         unit = "iso4217:USD:minor"
-        assert ledger.reserve([parent, leaf], action_ref, unit, "60").code == "RESERVED"
+        assert ledger.reserve(_verified([parent, leaf]), action_ref, unit, "60").code == "RESERVED"
         assert ledger.cancel(action_ref).code == "CANCELLED"
-        assert ledger.reserve([parent], other, unit, "50").code == "RESERVED"
+        assert ledger.reserve(_verified([parent]), other, unit, "50").code == "RESERVED"
         if competing_state == "committed":
             assert ledger.commit(other).code == "COMMITTED"
         before = self._ledger_snapshot(ledger)
 
-        retry = ledger.reserve([parent, leaf], action_ref, unit, "60")
+        retry = ledger.reserve(_verified([parent, leaf]), action_ref, unit, "60")
         assert (retry.ok, retry.code, retry.state) == (False, "CUMULATIVE_EXCEEDED", None)
         assert self._ledger_snapshot(ledger) == before
         assert ledger._reservations[action_ref].state == "cancelled"
         assert ledger.counter(leaf["delegation_id"]) == {"reserved": "0", "committed": "0"}
 
         before_conflict = self._ledger_snapshot(ledger)
-        changed = ledger.reserve([parent, leaf], action_ref, unit, "40")
+        changed = ledger.reserve(_verified([parent, leaf]), action_ref, unit, "40")
         assert (changed.ok, changed.code, changed.state) == (False, "CONFLICT", "cancelled")
         assert self._ledger_snapshot(ledger) == before_conflict
         if competing_state == "reserved":
             assert ledger.cancel(other).code == "CANCELLED"
-            retry = ledger.reserve([parent, leaf], action_ref, unit, "60")
+            retry = ledger.reserve(_verified([parent, leaf]), action_ref, unit, "60")
             assert (retry.ok, retry.code, retry.state) == (True, "RESERVED", "reserved")
             assert ledger.counter(parent["delegation_id"]) == {"reserved": "60", "committed": "0"}
             assert ledger.counter(leaf["delegation_id"]) == {"reserved": "60", "committed": "0"}
@@ -1103,22 +1141,22 @@ class TestReserveRetriedAfterCancellation:
             })),
             seed,
         )
-        ledger = InMemoryAuthorityBudgetLedger()
+        ledger = InMemoryAuthorityBudgetLedger(_BUDGET_VERIFIER, now=_BUDGET_NOW)
         first = "e" * 64
         second = "f" * 64
 
-        assert ledger.reserve([leaf], first, "iso4217:USD:minor", "60").code == "RESERVED"
+        assert ledger.reserve(_verified([leaf]), first, "iso4217:USD:minor", "60").code == "RESERVED"
         assert ledger.counter(leaf["delegation_id"])["reserved"] == "60"
         assert ledger.cancel(first).code == "CANCELLED"
         assert ledger.counter(leaf["delegation_id"])["reserved"] == "0"
 
-        retry = ledger.reserve([leaf], first, "iso4217:USD:minor", "60")
+        retry = ledger.reserve(_verified([leaf]), first, "iso4217:USD:minor", "60")
         assert retry.ok is True
         assert retry.code == "RESERVED"
         assert ledger.counter(leaf["delegation_id"])["reserved"] == "60"
 
         before = self._ledger_snapshot(ledger)
-        blocked = ledger.reserve([leaf], second, "iso4217:USD:minor", "60")
+        blocked = ledger.reserve(_verified([leaf]), second, "iso4217:USD:minor", "60")
         assert blocked.ok is False
         assert blocked.code == "CUMULATIVE_EXCEEDED"
         assert self._ledger_snapshot(ledger) == before
@@ -1134,25 +1172,25 @@ class TestLedgerNonStringKeysReturnDefined:
     it does for an id it has never seen."""
 
     def test_mark_dispatched_with_list_action_ref_returns_not_found(self):
-        ledger = InMemoryAuthorityBudgetLedger()
+        ledger = InMemoryAuthorityBudgetLedger(_BUDGET_VERIFIER, now=_BUDGET_NOW)
         result = ledger.mark_dispatched(["not", "a", "string"])
         assert result.ok is False
         assert result.code == "NOT_FOUND"
 
     def test_commit_with_list_action_ref_returns_not_found(self):
-        ledger = InMemoryAuthorityBudgetLedger()
+        ledger = InMemoryAuthorityBudgetLedger(_BUDGET_VERIFIER, now=_BUDGET_NOW)
         result = ledger.commit(["not", "a", "string"])
         assert result.ok is False
         assert result.code == "NOT_FOUND"
 
     def test_cancel_with_list_action_ref_returns_not_found(self):
-        ledger = InMemoryAuthorityBudgetLedger()
+        ledger = InMemoryAuthorityBudgetLedger(_BUDGET_VERIFIER, now=_BUDGET_NOW)
         result = ledger.cancel(["not", "a", "string"])
         assert result.ok is False
         assert result.code == "NOT_FOUND"
 
     def test_counter_with_list_id_returns_zeroed_counters(self):
-        ledger = InMemoryAuthorityBudgetLedger()
+        ledger = InMemoryAuthorityBudgetLedger(_BUDGET_VERIFIER, now=_BUDGET_NOW)
         assert ledger.counter(["not", "a", "string"]) == {"reserved": "0", "committed": "0"}
 
 
@@ -1705,13 +1743,13 @@ class TestHostileKeyHashCollisionGivesDefinedResults:
         assert [item.code for item in result.failures] == ["SCHEMA_INVALID"]
 
     @pytest.mark.parametrize("colliding_with", _HOSTILE_KEY_PLACEMENTS)
-    def test_ledger_reserve_is_conflict(self, colliding_with):
-        ledger = InMemoryAuthorityBudgetLedger()
+    def test_ledger_reserve_is_unverified(self, colliding_with):
+        ledger = InMemoryAuthorityBudgetLedger(_BUDGET_VERIFIER, now=_BUDGET_NOW)
         result = ledger.reserve(
             [_record_with_hostile_key(colliding_with)], "d" * 64, "iso4217:USD:minor", "1",
         )
         assert result.ok is False
-        assert result.code == "CONFLICT"
+        assert result.code == "AUTHORITY_UNVERIFIED"
 
     @pytest.mark.parametrize("colliding_with", _HOSTILE_KEY_PLACEMENTS)
     def test_issue_root_raises_schema_invalid(self, colliding_with):
@@ -1754,10 +1792,10 @@ class TestHostileKeyHashCollisionGivesDefinedResults:
         assert result.state == "invalid"
         assert [item.code for item in result.failures] == ["SCHEMA_INVALID"]
 
-        ledger = InMemoryAuthorityBudgetLedger()
+        ledger = InMemoryAuthorityBudgetLedger(_BUDGET_VERIFIER, now=_BUDGET_NOW)
         ledger_result = ledger.reserve([record], "e" * 64, "iso4217:USD:minor", "1")
         assert ledger_result.ok is False
-        assert ledger_result.code == "CONFLICT"
+        assert ledger_result.code == "AUTHORITY_UNVERIFIED"
 
         seed, _ = _keypair()
         body = _root_body(authority=_rich_authority())
@@ -1813,16 +1851,16 @@ class TestChainContainerTypeTestRunsNoCallerCode:
         assert [item.code for item in result.failures] == ["SCHEMA_INVALID"]
 
     @pytest.mark.parametrize("which", [0, 1], ids=["list-subclass", "tuple-subclass"])
-    def test_ledger_reserve_is_conflict(self, which):
+    def test_ledger_reserve_is_unverified(self, which):
         seed, _ = _keypair()
         record = issue_authority_delegation(_root_body(authority=_rich_authority()), seed)
-        control = InMemoryAuthorityBudgetLedger().reserve([record], "f" * 64, "iso4217:USD:minor", "1")
+        control = InMemoryAuthorityBudgetLedger(_BUDGET_VERIFIER, now=_BUDGET_NOW).reserve(_verified([record]), "f" * 64, "iso4217:USD:minor", "1")
         assert control.ok is True
 
         container = _raising_metaclass_container_types()[which]([record])
-        result = InMemoryAuthorityBudgetLedger().reserve(container, "f" * 64, "iso4217:USD:minor", "1")
+        result = InMemoryAuthorityBudgetLedger(_BUDGET_VERIFIER, now=_BUDGET_NOW).reserve(container, "f" * 64, "iso4217:USD:minor", "1")
         assert result.ok is False
-        assert result.code == "CONFLICT"
+        assert result.code == "AUTHORITY_UNVERIFIED"
 
 
 class TestContainerTypeItselfMustBeExact:
@@ -1838,11 +1876,11 @@ class TestContainerTypeItselfMustBeExact:
     "2.0", reproducing the same combined-failure-list shape a noncharacter
     already produces in those same three places."""
 
-    _BAD_VALUES = [
+    _BAD_VALUES = (
         pytest.param(("commerce:checkout",), id="tuple"),
         pytest.param(OrderedDict([("commerce:checkout", True)]), id="ordereddict"),
         pytest.param(_NoncharacterStr("commerce:checkout"), id="str-subclass"),
-    ]
+    )
 
     @pytest.mark.parametrize("bad_value", _BAD_VALUES)
     def test_inside_a_v1_facet_is_schema_invalid_from_two_sources(self, bad_value):
@@ -2834,7 +2872,7 @@ class TestChildIssuerNamesResolverOutcome:
     resolver gave for the parent's verification key, rather than the generic
     KEY_RESOLUTION_FAILED for every non-string answer."""
 
-    def _child_body(self, chain: "_Chain") -> dict:
+    def _child_body(self, chain: _Chain) -> dict:
         return {
             "record_type": "aps:authority-delegation:v1",
             "version": "1.0",

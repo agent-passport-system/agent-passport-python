@@ -10,3 +10,14 @@ Verification APIs fall into two categories: authority-aware verification, where 
 - **Attribution consent verification.** `verify_attribution_consent` and `check_artifact_citations` require each party to be named by a self-certifying identifier that commits to the key beside it.
 
 Artifact timestamps at a verification boundary must be readable RFC 3339 instants with an explicit offset or `Z`.
+
+
+## Authority budget reservations
+
+`verify_authority_chain_for_budget` verifies a snapshot with a configured
+`AuthorityChainVerifier` and issues a local handle only on full success.
+`InMemoryAuthorityBudgetLedger` accepts that handle only from its own verifier.
+It checks identity and consumer time before arguments, footprint or idempotency.
+Custom reservers enforce the same checks with `consume_verified_authority_chain`.
+See [the migration note](../MIGRATION.md) for setup, refusal codes and Python
+runtime limits. Reservation does not replace verification before dispatch.

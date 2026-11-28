@@ -124,6 +124,22 @@ from .external_action_ref import (
 # above (create_delegation, sub_delegate, verify_delegation), which are a
 # pre-draft compatibility surface and are not the draft-03 record.
 from .v2.authority_delegation import (
+    AuthorityVerifierConfig,
+    AuthorityChainVerifier,
+    AuthorityVerificationContext,
+    AuthorityRevocationCheck,
+    VerifiedAuthorityChain,
+    VerifiedChainResult,
+    VerifiedChainSuccess,
+    VerifiedChainFailure,
+    VerifiedAuthorityConsumption,
+    VerifiedAuthorityConsumed,
+    VerifiedAuthorityRefusal,
+    VerifiedRecords,
+    FrozenJSON,
+    create_authority_chain_verifier,
+    verify_authority_chain_for_budget,
+    consume_verified_authority_chain,
     AUTHORITY_DELEGATION_RECORD_TYPE,
     AUTHORITY_DELEGATION_VERSION,
     SCOPE_PROFILE_V1,

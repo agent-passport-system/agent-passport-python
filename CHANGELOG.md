@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Breaking change, proposed 5.0.0
+
+- Budget reservations require an opaque verified chain from the ledger's own configured verifier, matching TypeScript 9.0.0. Create the verifier with `create_authority_chain_verifier`, verify with `verify_authority_chain_for_budget`, and pass the successful result's `chain` to `reserve`. Record lists no longer qualify.
+- The ledger checks registered handle identity, verifier identity and consumer time before arguments, footprint and idempotency. Refusals return `AUTHORITY_UNVERIFIED`, `AUTHORITY_CONTEXT_MISMATCH` or `AUTHORITY_STALE` without changing ledger state. Optional `now` and `max_verification_age_ms` control consumption time.
+- Selection takes `verifier` in place of separate verification options and carries the same verified snapshot into reservation. Custom reservers use `consume_verified_authority_chain` before reads or mutations. Existing budget arithmetic and lifecycle behavior remain in place.
+- Verification context records policy and revocation source identifiers, evaluation and completion times, the validity intersection and revocation query intervals. Query times do not establish source freshness. Reverify current authority and revocation before dispatch. `mark_dispatched` does not verify authority.
+- See [MIGRATION.md](MIGRATION.md). The package version remains unchanged pending a human release decision.
+
 ## 4.3.2 (2026-11-28)
 
 ### Corrections
