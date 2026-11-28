@@ -19,7 +19,7 @@
     },
     {
       "code": "bad_timestamp",
-      "meaning": "timestamp not exactly YYYY-MM-DDTHH:MM:SS.sssZ, or not a valid RFC 3339 date and time (month 01-12, day existing in the month, hour 00-23, minute 00-59, second 00-59, or 60 only as 23:59:60 on the last day of its month per RFC 3339 section 5.7 and Appendix D)",
+      "meaning": "timestamp not exactly YYYY-MM-DDTHH:MM:SS.sssZ, or not a valid RFC 3339 date and time (month 01-12, day existing in the month, hour 00-23, minute 00-59, second 00-59). draft-pidlisnyi-aps-04 section 5.2 gives the timestamp seconds 00 through 59, so second 60 is rejected wherever it appears",
       "draft_lines": "866-871"
     },
     {
@@ -32,8 +32,8 @@
   "ts_behaviour_note": "ts_behaviour on a reject case records what the TypeScript reference implementation actually does on that input, observed by calling it directly at the pinned commit. It is not a conformance claim: this file does not assert the TypeScript SDK is verified against section 4.2, only reports its behaviour next to the draft's own answer. \"accepts\" means TS returned a digest where the draft requires a rejection; \"rejects\" means TS threw, and the accompanying message is the TypeScript SDK's own error text (SDK vocabulary, not protocol vocabulary).",
   "counts": {
     "total": 27,
-    "accept": 11,
-    "reject": 16,
+    "accept": 9,
+    "reject": 18,
     "by_expected_provenance": {
       "draft-derived": 18,
       "ts-conformant-regression": 9
@@ -179,38 +179,6 @@
       },
       "expected_provenance": "ts-conformant-regression",
       "draft_lines": "852-857"
-    },
-    {
-      "id": "EX-P10",
-      "input": {
-        "action_type": "commerce_preflight",
-        "agent_id": "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK",
-        "scope": "commerce:write",
-        "timestamp": "2016-12-31T23:59:60.000Z"
-      },
-      "expected": {
-        "result": "accept",
-        "external_action_ref": "9987eae85a2037cd2b8cd300d357f33a633e47fb735af5fb6cc742ff41ec69ac"
-      },
-      "expected_provenance": "draft-derived",
-      "draft_lines": "852-857",
-      "provenance_note": "RFC 3339 section 5.7 and Appendix D admit second 60 only as 23:59:60 on the last day of a month; this timestamp meets that rule, so it is valid. The TypeScript SDK at the pinned commit gives this digest."
-    },
-    {
-      "id": "EX-P12",
-      "input": {
-        "action_type": "commerce_preflight",
-        "agent_id": "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK",
-        "scope": "commerce:write",
-        "timestamp": "2026-06-30T23:59:60.000Z"
-      },
-      "expected": {
-        "result": "accept",
-        "external_action_ref": "f13a45064eba462ee57d5772461fbb5edace09787aa36b5443805454959f4354"
-      },
-      "expected_provenance": "draft-derived",
-      "draft_lines": "852-857",
-      "provenance_note": "RFC 3339 section 5.7 and Appendix D admit second 60 only as 23:59:60 on the last day of a month; this timestamp meets that rule, so it is valid. The TypeScript SDK at the pinned commit gives this digest."
     },
     {
       "id": "EX-N01",
@@ -477,7 +445,7 @@
       },
       "expected_provenance": "draft-derived",
       "draft_lines": "866-871",
-      "provenance_note": "This case was EX-P11, an accepted leap-second case, before RFC 3339 section 5.7 was applied here: RFC 3339 section 5.7 and Appendix D admit second 60 only as 23:59:60 on the last day of a month, and 12:00:60 is neither hour 23 nor minute 59, so it is now a rejection.",
+      "provenance_note": "This case was EX-P11, an accepted leap-second case, before second 60 was restricted. draft-pidlisnyi-aps-04 section 5.2 gives the external action-ref timestamp seconds 00 through 59, and section 4.3 rejects the second value 60 wherever it appears, including 23:59:60 at month end.",
       "ts_behaviour": {
         "behaviour": "rejects",
         "message": "computeExternalActionRefV1: timestamp has second 60 outside 23:59 on the last day of its month, got \"2026-04-08T12:00:60.000Z\""
@@ -497,7 +465,7 @@
       },
       "expected_provenance": "draft-derived",
       "draft_lines": "866-871",
-      "provenance_note": "RFC 3339 section 5.7 and Appendix D admit second 60 only as 23:59:60 on the last day of a month; June 2026 has 30 days, so the 29th is not the last day of that month.",
+      "provenance_note": "draft-pidlisnyi-aps-04 section 5.2 gives the external action-ref timestamp seconds 00 through 59, and section 4.3 rejects the second value 60 wherever it appears, including 23:59:60 at month end.",
       "ts_behaviour": {
         "behaviour": "rejects",
         "message": "computeExternalActionRefV1: timestamp has second 60 outside 23:59 on the last day of its month, got \"2026-06-29T23:59:60.000Z\""
@@ -517,10 +485,52 @@
       },
       "expected_provenance": "draft-derived",
       "draft_lines": "866-871",
-      "provenance_note": "RFC 3339 section 5.7 and Appendix D admit second 60 only as 23:59:60 on the last day of a month; minute 58 is not minute 59.",
+      "provenance_note": "draft-pidlisnyi-aps-04 section 5.2 gives the external action-ref timestamp seconds 00 through 59, and section 4.3 rejects the second value 60 wherever it appears, including 23:59:60 at month end.",
       "ts_behaviour": {
         "behaviour": "rejects",
         "message": "computeExternalActionRefV1: timestamp has second 60 outside 23:59 on the last day of its month, got \"2016-12-31T23:58:60.000Z\""
+      }
+    },
+    {
+      "id": "EX-N17",
+      "input": {
+        "action_type": "commerce_preflight",
+        "agent_id": "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK",
+        "scope": "commerce:write",
+        "timestamp": "2016-12-31T23:59:60.000Z"
+      },
+      "expected": {
+        "result": "reject",
+        "failure": "bad_timestamp"
+      },
+      "expected_provenance": "draft-derived",
+      "draft_lines": "866-871",
+      "provenance_note": "Formerly EX-P10, an accept case with external_action_ref 9987eae85a2037cd2b8cd300d357f33a633e47fb735af5fb6cc742ff41ec69ac. Releases up to 4.3.0 (Python) and 8.2.0 (TypeScript) accepted this timestamp. draft-pidlisnyi-aps-04 section 5.2 gives the external action-ref timestamp seconds 00 through 59, and section 4.3 rejects the second value 60 wherever it appears, including 23:59:60 at month end.",
+      "ts_behaviour": {
+        "behaviour": "accepts",
+        "external_action_ref": "9987eae85a2037cd2b8cd300d357f33a633e47fb735af5fb6cc742ff41ec69ac",
+        "note": "TypeScript SDK behaviour at the pinned commit differs from the draft text"
+      }
+    },
+    {
+      "id": "EX-N18",
+      "input": {
+        "action_type": "commerce_preflight",
+        "agent_id": "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK",
+        "scope": "commerce:write",
+        "timestamp": "2026-06-30T23:59:60.000Z"
+      },
+      "expected": {
+        "result": "reject",
+        "failure": "bad_timestamp"
+      },
+      "expected_provenance": "draft-derived",
+      "draft_lines": "866-871",
+      "provenance_note": "Formerly EX-P12, an accept case with external_action_ref f13a45064eba462ee57d5772461fbb5edace09787aa36b5443805454959f4354. Releases up to 4.3.0 (Python) and 8.2.0 (TypeScript) accepted this timestamp. draft-pidlisnyi-aps-04 section 5.2 gives the external action-ref timestamp seconds 00 through 59, and section 4.3 rejects the second value 60 wherever it appears, including 23:59:60 at month end.",
+      "ts_behaviour": {
+        "behaviour": "accepts",
+        "external_action_ref": "f13a45064eba462ee57d5772461fbb5edace09787aa36b5443805454959f4354",
+        "note": "TypeScript SDK behaviour at the pinned commit differs from the draft text"
       }
     }
   ]

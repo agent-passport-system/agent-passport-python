@@ -41,10 +41,9 @@ tests/cross_impl/external-action-ref-v1-vectors.json.
 
 Known divergences: the TypeScript computeExternalActionRefV1 rejects
 non-string fields and array-wrapped and calendar-invalid timestamps, as this
-helper does, and both currently accept a timestamp second of 60 only at
-23:59 on the last day of its month (RFC 3339 section 5.7; Appendix D's
-``YYYY-MM-DDT23:59:60Z``); this helper rejects every other second-60 value
-with ``bad_timestamp``. The remaining difference is that the TypeScript
+helper does, and both reject a timestamp second of 60 wherever it appears
+(draft-pidlisnyi-aps-04 section 5.2), with ``bad_timestamp`` here. Releases up
+to 4.3.0 accepted 23:59:60 at month end. The remaining difference is that the TypeScript
 helper also accepts a ``Date`` object, which this helper does not.
 """
 
@@ -60,19 +59,18 @@ from .receipt_core.jcs import IJsonValidationError, strict_jcs
 EXTERNAL_ACTION_REF_V1_LABEL = "action-ref-v1-jcs-sha256"
 
 # Exactly RFC 3339 UTC at millisecond precision: four-digit year, calendar
-# month 01-12, calendar day 01-31, hour 00-23, minute 00-59, second 00-60,
-# exactly three fractional-second digits, literal uppercase Z. A second of
-# 60 is valid only at 23:59 on the last day of its month (RFC 3339 section
-# 5.7; Appendix D's "YYYY-MM-DDT23:59:60Z"); that restriction, like the
-# calendar-day bound below, is checked separately with integer arithmetic,
-# because a fixed-width regex alone cannot encode "day <= 28, 29, 30, or 31
-# depending on month and leap year" or "only the last day of this
-# particular month". Anchored by re.fullmatch, so no leading/trailing
+# month 01-12, calendar day 01-31, hour 00-23, minute 00-59, second 00-59,
+# exactly three fractional-second digits, literal uppercase Z. The
+# calendar-day bound is checked separately with integer arithmetic, because
+# a fixed-width regex alone cannot encode "day <= 28, 29, 30, or 31
+# depending on month and leap year". Anchored by re.fullmatch, so no leading/trailing
 # anchors are needed in the pattern itself.
 _TIMESTAMP_RE = re.compile(
     r"[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
-    r"T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)\.[0-9]{3}Z"
+    r"T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9])\.[0-9]{3}Z"
 )
+# Second 60 in an otherwise canonical shape, refused with its own message.
+_SECOND_60_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:60\.[0-9]{3}Z")
 
 # Days per month in the proleptic Gregorian calendar, non-leap year,
 # 1-indexed by (month - 1). February is corrected for leap years below.
@@ -86,7 +84,7 @@ class ExternalActionRefError(ValueError):
     ``not_string`` (a field is not a string), ``bad_timestamp`` (the
     timestamp is not exactly ``YYYY-MM-DDTHH:MM:SS.sssZ``, names a day that
     does not exist in that month under the proleptic Gregorian calendar, or
-    has a second of 60 outside 23:59 on the last day of its month),
+    has a second of 60),
     ``lone_surrogate`` (a field contains an unpaired UTF-16 surrogate, which
     has no UTF-8 encoding). A caller can branch on the failure without
     parsing the message.
@@ -154,10 +152,8 @@ def compute_external_action_ref_v1(
     exists in that month under the proleptic Gregorian calendar, else code
     ``bad_timestamp`` (draft lines 866-871: an implementation MUST reject a
     non-conforming timestamp and MUST NOT coerce, truncate, extend, or
-    renormalize it). A second of 60 is valid only at 23:59 on the last day
-    of its month (RFC 3339 section 5.7; Appendix D's
-    ``YYYY-MM-DDT23:59:60Z``); every other second-60 timestamp is also
-    ``bad_timestamp``. Any field containing an unpaired UTF-16 surrogate
+    renormalize it). A second of 60 is ``bad_timestamp`` wherever it
+    appears (draft-pidlisnyi-aps-04 section 5.2). Any field containing an unpaired UTF-16 surrogate
     raises code ``lone_surrogate``: a lone surrogate has no UTF-8 encoding,
     so the canonicalized JSON cannot be hashed.
 
@@ -185,6 +181,13 @@ def compute_external_action_ref_v1(
                 "not_string",
             )
 
+    if _SECOND_60_RE.fullmatch(timestamp) is not None:
+        raise ExternalActionRefError(
+            f"compute_external_action_ref_v1: timestamp {timestamp!r} has "
+            "second 60, which draft-pidlisnyi-aps-04 section 5.2 rejects "
+            "wherever it appears",
+            "bad_timestamp",
+        )
     if _TIMESTAMP_RE.fullmatch(timestamp) is None:
         raise ExternalActionRefError(
             f"compute_external_action_ref_v1: timestamp {timestamp!r} must "
@@ -200,18 +203,6 @@ def compute_external_action_ref_v1(
             "Gregorian calendar",
             "bad_timestamp",
         )
-    if timestamp[17:19] == "60" and (
-        day != _days_in_month(year, month)
-        or timestamp[11:13] != "23"
-        or timestamp[14:16] != "59"
-    ):
-        raise ExternalActionRefError(
-            f"compute_external_action_ref_v1: timestamp {timestamp!r} has "
-            "second 60 outside 23:59 on the last day of its month (RFC 3339 "
-            "section 5.7; Appendix D)",
-            "bad_timestamp",
-        )
-
     preimage = {
         "action_type": action_type,
         "agent_id": agent_id,

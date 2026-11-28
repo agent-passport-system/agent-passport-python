@@ -80,16 +80,12 @@ _REQUIRED_MEMBERS = (
 )
 _ALLOWED_MEMBERS = frozenset(_REQUIRED_MEMBERS)
 
-# issued_at: RFC 3339 UTC, exactly three fractional digits, literal Z. A
-# second of 60 is valid only at 23:59 on the last day of its month (RFC 3339
-# section 5.7; Appendix D's "YYYY-MM-DDT23:59:60Z"); that restriction is
-# checked separately below with integer arithmetic, since a fixed-width
-# regex cannot express "only the last day of this particular month".
-# Anchored by re.fullmatch, so no leading/trailing anchors are needed in the
+# issued_at: RFC 3339 UTC, exactly three fractional digits, literal Z,
+# seconds 00 through 59 (draft-pidlisnyi-aps-04 section 4.3). Anchored by re.fullmatch, so no leading/trailing anchors are needed in the
 # pattern.
 _TIMESTAMP_RE = re.compile(
     r"[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"
-    r"T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)\.[0-9]{3}Z"
+    r"T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9])\.[0-9]{3}Z"
 )
 _PAYLOAD_REF_RE = re.compile(r"[0-9a-f]{64}")
 _NONCE_RE = re.compile(r"[0-9a-f]{32}")
@@ -302,9 +298,8 @@ def validate_action_reference_input_v2(
     9. ``issued_at`` is a string matching the canonical RFC 3339 UTC
        millisecond form, naming a day that exists in that month under the
        proleptic Gregorian calendar (else ``not_string`` / ``bad_timestamp``).
-       A second of 60 is valid only at 23:59 on the last day of its month
-       (RFC 3339 section 5.7; Appendix D's ``YYYY-MM-DDT23:59:60Z``); every
-       other second-60 timestamp is ``bad_timestamp``.
+       A second of 60 is ``bad_timestamp`` wherever it appears
+       (draft-pidlisnyi-aps-04 section 4.3).
     10. ``nonce`` is a string matching 32 lowercase hex characters (else
         ``not_string`` / ``bad_hex``).
     """
@@ -400,17 +395,6 @@ def validate_action_reference_input_v2(
             "month under the proleptic Gregorian calendar",
             "bad_timestamp",
         )
-    if issued_at[17:19] == "60" and (
-        day != _days_in_month(year, month)
-        or issued_at[11:13] != "23"
-        or issued_at[14:16] != "59"
-    ):
-        raise ActionReferenceError(
-            f"issued_at: {issued_at!r} has second 60 outside 23:59 on the "
-            "last day of its month (RFC 3339 section 5.7; Appendix D)",
-            "bad_timestamp",
-        )
-
     nonce = obj["nonce"]
     if type(nonce) is not str:
         raise ActionReferenceError("nonce: expected a string", "not_string")

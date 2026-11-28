@@ -3,7 +3,7 @@
   "draft": "draft-pidlisnyi-aps-03 sections 5.1, 5.2, 5.3 and 5.6",
   "generated_from": {
     "repository": "agent-passport-system",
-    "commit": "6b4452486c876d534e21720d9a86a904c90d206e"
+    "commit": "c25c5154962c11122b8c4c8b8d3893a187cef4ec"
   },
   "provenance_definitions": {
     "draft-derived": "the expected acceptance, rejection or state follows from the draft text, with RFC 3339 where cited; TypeScript output was not consulted to decide it.",
@@ -38,14 +38,14 @@
     "Evidence resolution under section 5.5, implemented nowhere in either SDK."
   ],
   "counts": {
-    "total": 80,
+    "total": 81,
     "by_kind": {
-      "envelope": 25,
+      "envelope": 26,
       "stage": 41,
       "verify": 14
     },
     "by_provenance": {
-      "draft-derived": 63,
+      "draft-derived": 64,
       "ruling-derived": 17
     }
   },
@@ -825,13 +825,13 @@
       }
     },
     {
-      "id": "RC-E16",
+      "id": "RC-E26",
       "kind": "envelope",
-      "title": "A conforming leap second in issued_at",
+      "title": "Second 60 at 23:59 on the last day of a month (formerly RC-E16)",
       "expected_provenance": "draft-derived",
       "derivation": {
-        "lines": "L986, RFC 3339 5.7 and Appendix D",
-        "note": "RFC 3339 admits time-second 60 for a leap second and writes it YYYY-MM-DDT23:59:60Z. No leap-second table is consulted; the hour, minute and day settle it."
+        "lines": "L986, draft-pidlisnyi-aps-04 section 4.3",
+        "note": "Formerly RC-E16, which expected accepts true. Releases up to 4.3.0 (Python) and 8.2.0 (TypeScript) accepted this issued_at. draft-pidlisnyi-aps-04 section 4.3 rejects the timestamp second value 60 wherever it appears, including 23:59:60 at month end."
       },
       "receipt": {
         "profile": "aps-receipt-v1",
@@ -846,13 +846,53 @@
           "profile": "aps-action-intent-result-v1",
           "status": "declared"
         },
-        "receipt_id": "62ad37dc329ee60e687c498bd765ed0e841185fad18e8f5cacebcf3f327ac7a3",
+        "receipt_id": "0000000000000000000000000000000000000000000000000000000000000000",
         "signatures": [
           {
             "signer": "did:example:agent",
             "key_id": "did:example:agent#key-1",
             "alg": "Ed25519",
-            "value": "70b88123921a9e913a339277f3b7e67b3abdaed1e187e1d895d5dd8b311f3e3d6667e0336af7435d3fc94dd3a8dd2b5221293e71faca242aafecde44caad4500"
+            "value": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+          }
+        ]
+      },
+      "signed": false,
+      "expected": {
+        "accepts": false
+      },
+      "ts_behaviour": {
+        "message": "ReceiptV1: issued_at"
+      }
+    },
+    {
+      "id": "RC-E27",
+      "kind": "envelope",
+      "title": "Second 59 at 23:59 on the last day of a month",
+      "expected_provenance": "draft-derived",
+      "derivation": {
+        "lines": "L986, draft-pidlisnyi-aps-04 section 4.3",
+        "note": "Seconds 00 through 59 stay valid, so the last millisecond before the next month is accepted."
+      },
+      "receipt": {
+        "profile": "aps-receipt-v1",
+        "receipt_type": "aps:action-intent:v1",
+        "issuer": "did:example:agent",
+        "subject_agent": "did:example:agent",
+        "action_ref": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "delegation_ref": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "issued_at": "2026-06-30T23:59:59.999Z",
+        "evidence_refs": [],
+        "result": {
+          "profile": "aps-action-intent-result-v1",
+          "status": "declared"
+        },
+        "receipt_id": "4be9e7911025b496160e10da3c99999b661e3e253be29d07e0e2f2145e560bb0",
+        "signatures": [
+          {
+            "signer": "did:example:agent",
+            "key_id": "did:example:agent#key-1",
+            "alg": "Ed25519",
+            "value": "c377362c93e3ed17f68147218cb766d249bc573183cf1ed6869f668b25b5225682b5c974c8216806298f7c598f72b14ac078548130506f97d7bb1e6061735d0f"
           }
         ]
       },
@@ -870,8 +910,8 @@
       "title": "Second 60 that is not on the last day of a month",
       "expected_provenance": "draft-derived",
       "derivation": {
-        "lines": "L986, RFC 3339 5.7 and Appendix D",
-        "note": "Every second-60 value outside 23:59 on the last day of its month is invalid."
+        "lines": "L986, draft-pidlisnyi-aps-04 section 4.3",
+        "note": "draft-pidlisnyi-aps-04 section 4.3 rejects the timestamp second value 60 wherever it appears."
       },
       "receipt": {
         "profile": "aps-receipt-v1",
@@ -910,8 +950,8 @@
       "title": "Second 60 that is not at 23:59",
       "expected_provenance": "draft-derived",
       "derivation": {
-        "lines": "L986, RFC 3339 5.7 and Appendix D",
-        "note": "Same rule, failing on the hour."
+        "lines": "L986, draft-pidlisnyi-aps-04 section 4.3",
+        "note": "draft-pidlisnyi-aps-04 section 4.3 rejects the timestamp second value 60 wherever it appears."
       },
       "receipt": {
         "profile": "aps-receipt-v1",

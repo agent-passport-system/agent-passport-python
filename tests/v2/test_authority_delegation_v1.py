@@ -2174,31 +2174,24 @@ class TestIntegerMagnitudeMustFitADouble:
         assert exc_info.value.code == direct_failures[0].code
 
 
-class TestSecond60OnlyAtLastMomentOfMonth:
-    """A canonical timestamp's second field of 60 is valid only when the
-    hour is 23, the minute is 59, and the day is the last day of its month
-    in the proleptic Gregorian calendar (RFC 3339 section 5.7; Appendix D's
-    "YYYY-MM-DDT23:59:60Z"). Every other second-60 timestamp is invalid.
-    Exercises the section 3 public entry point, is_canonical_timestamp,
-    directly."""
+class TestSecond60RejectedEverywhere:
+    """A canonical timestamp's second field runs 00 through 59.
+    draft-pidlisnyi-aps-04 section 4.3 rejects the second value 60 wherever
+    it appears, including 23:59:60 at month end, which releases up to 4.3.0
+    accepted. Exercises the section 3 public entry point,
+    is_canonical_timestamp, directly."""
 
     @pytest.mark.parametrize(
         "timestamp",
         [
+            # Month-end 23:59:60 values, accepted by releases up to 4.3.0.
             "2016-12-31T23:59:60.000Z",
             "2026-06-30T23:59:60.000Z",
             "2028-02-29T23:59:60.999Z",
             "2027-02-28T23:59:60.000Z",
             "0000-02-29T23:59:60.000Z",
-        ],
-    )
-    def test_second_60_at_2359_on_the_last_day_of_the_month_is_valid(self, timestamp):
-        assert is_canonical_timestamp(timestamp) is True
-
-    @pytest.mark.parametrize(
-        "timestamp",
-        [
-            "2026-04-08T12:00:60.000Z",  # the former accepted example
+            # Second 60 anywhere else, rejected before as well.
+            "2026-04-08T12:00:60.000Z",
             "2026-06-29T23:59:60.000Z",  # not the last day of the month
             "2016-12-31T23:58:60.000Z",  # minute 58, not 59
             "2016-12-31T22:59:60.000Z",  # hour 22, not 23
@@ -2206,7 +2199,7 @@ class TestSecond60OnlyAtLastMomentOfMonth:
             "2027-02-29T23:59:60.000Z",  # no such day
         ],
     )
-    def test_second_60_outside_2359_on_the_last_day_of_the_month_is_invalid(self, timestamp):
+    def test_second_60_is_invalid_wherever_it_appears(self, timestamp):
         assert is_canonical_timestamp(timestamp) is False
 
     @pytest.mark.parametrize(
@@ -2215,6 +2208,7 @@ class TestSecond60OnlyAtLastMomentOfMonth:
             "2026-01-01T00:00:00.000Z",
             "2026-01-01T00:00:59.000Z",
             "2016-12-31T23:59:59.000Z",
+            "2026-06-30T23:59:59.999Z",
         ],
     )
     def test_seconds_00_to_59_are_unchanged(self, timestamp):

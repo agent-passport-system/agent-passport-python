@@ -328,6 +328,23 @@ def test_issuance_never_reads_a_clock():
     assert exc_info.value.code == "NONCANONICAL_VALUE"
 
 
+@pytest.mark.parametrize("revoked_at", ["2016-12-31T23:59:60.000Z", "2026-06-30T23:59:60.000Z"])
+def test_second_60_revoked_at_is_refused_at_issuance_and_by_the_verifier(revoked_at):
+    # draft-pidlisnyi-aps-04 section 4.3 rejects second 60 wherever it
+    # appears, including 23:59:60 at month end, which releases up to 4.3.0
+    # accepted.
+    delegation = _root()
+    with pytest.raises(AuthorityRevocationError) as exc_info:
+        _revoke_by_issuer(delegation, revoked_at=revoked_at)
+    assert exc_info.value.code == "NONCANONICAL_VALUE"
+
+    tampered = dict(_revoke_by_issuer(delegation))
+    tampered["revoked_at"] = revoked_at
+    result = _verify(tampered, delegation)
+    assert result.valid is False
+    assert result.failures[0].code == "NONCANONICAL_VALUE"
+
+
 # ── authorization ────────────────────────────────────────────────────────────
 
 

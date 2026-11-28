@@ -701,6 +701,10 @@ pushChainCase({
   })
 }
 
+// AD-P16 was a valid chain whose child carried 2016-12-31T23:59:60.000Z.
+// Under draft-pidlisnyi-aps-04 section 4.3 that child is AD-N-S68 below (the
+// chain cases for canonical values), and AD-P23 keeps the year-boundary
+// string-ordering coverage with second 59.
 {
   const RL = issue(mutate(BODY_R, (b) => {
     b.issued_at = '2016-12-31T23:59:59.000Z'
@@ -708,14 +712,14 @@ pushChainCase({
   }), 'principal')
   const CL = issue(mutate(BODY_C1, (b) => {
     b.parent_delegation_id = RL.delegation_id
-    b.issued_at = '2016-12-31T23:59:60.000Z'
-    b.authority.time = { not_before: '2016-12-31T23:59:60.000Z', not_after: '2017-01-01T00:00:00.500Z' }
+    b.issued_at = '2016-12-31T23:59:59.500Z'
+    b.authority.time = { not_before: '2016-12-31T23:59:59.500Z', not_after: '2017-01-01T00:00:00.500Z' }
   }), 'agent-a', RL)
   pushChainCase({
-    id: 'AD-P16', title: 'Second 60 at 23:59 on the last day of a month', chain: [RL, CL],
-    contextOverrides: { now: '2016-12-31T23:59:60.500Z' }, expectedState: 'valid',
-    lines: 'L480-481; RFC 3339 section 5.7 and Appendix D',
-    note: '2016-12-31T23:59:60.000Z is second 60 at 23:59 on the last day of a month, which RFC 3339 section 5.7 and Appendix D admit; same-format timestamps sort as strings into time order (RFC 3339 section 5.1).',
+    id: 'AD-P23', title: 'Second 59 at 23:59 on the last day of a year, with the window crossing into the next year', chain: [RL, CL],
+    contextOverrides: { now: '2017-01-01T00:00:00.250Z' }, expectedState: 'valid',
+    lines: 'L480-481, draft-pidlisnyi-aps-04 section 4.3, RFC 3339 section 5.1',
+    note: 'Second 59 stays valid at month end. Same-format timestamps sort as strings into time order (RFC 3339 section 5.1), so "2016-12-31T23:59:59.500Z" comes before "2017-01-01T00:00:00.250Z", which comes before both not_after values.',
   })
 }
 
@@ -764,18 +768,7 @@ pushChainCase({
   note: "The not_before-must-not-predate-issued_at rule binds only a record directly delegated from a parent (L511, L536-537); a root has no parent and is exempt, so R's not_before moves an hour earlier than its issued_at (22:00) while every other rule still holds.",
 })
 
-{
-  const R2 = issue(mutate(BODY_R, (b) => {
-    b.issued_at = '2026-06-30T23:00:00.000Z'
-    b.authority.time = { not_before: '2026-06-30T23:00:00.000Z', not_after: '2026-06-30T23:59:60.500Z' }
-  }), 'principal')
-  pushChainCase({
-    id: 'AD-P22', title: 'not_after and now both second 60 at 23:59 on the last day of June', chain: [R2],
-    contextOverrides: { now: '2026-06-30T23:59:60.000Z' }, expectedState: 'valid',
-    lines: 'RFC 3339 section 5.7 and Appendix D, L535',
-    note: "June 2026 ends on the 30th, so 23:59:60 is second 60 at 23:59 on the last day of the month for both not_after and now; now is inside the half-open window, one half-second before not_after.",
-  })
-}
+// AD-P22 (not_after and now both 23:59:60 on 2026-06-30) is AD-N-S69 below.
 
 // -------------------------------------------------------------------------
 // Chain cases, negative: closed schema and canonical values
@@ -951,15 +944,43 @@ rootOnlyInvalid('AD-N-S63', 'version is the JSON number 1', 'L426', 'A version t
 rootOnlyInvalid('AD-N-S64', 'version wrapped in an array', 'L426', 'A version that is not a string is malformed input, the same as AD-N-S63; here it is an array containing the correct value instead of a bare number.', 'SCHEMA_INVALID', (b) => { b.version = ['1.0'] })
 rootOnlyInvalid('AD-N-S65', 'record_type is a JSON number', 'L424-426', 'A record_type that is not a string is malformed input, treated like a non-string version.', 'SCHEMA_INVALID', (b) => { b.record_type = 7 })
 
-rootOnlyInvalid('AD-N-S66', 'issued_at second 60 on a day that is not the last day of its month', 'RFC 3339 section 5.7 and Appendix D', 'RFC 3339 section 5.7 and Appendix D admit second 60 only as 23:59:60 on the last day of a month; June 2026 has 30 days, so the 29th is not the last day of that month.', 'NONCANONICAL_VALUE', (b) => { b.issued_at = '2026-06-29T23:59:60.000Z' })
+rootOnlyInvalid('AD-N-S66', 'issued_at second 60 on a day that is not the last day of its month', 'draft-pidlisnyi-aps-04 section 4.3', 'draft-pidlisnyi-aps-04 section 4.3 rejects the timestamp second value 60 wherever it appears, including 23:59:60 at month end.', 'NONCANONICAL_VALUE', (b) => { b.issued_at = '2026-06-29T23:59:60.000Z' })
 
 pushChainCase({
   id: 'AD-N-S67', title: 'time.not_after second 60 at minute 58 (not minute 59)',
   chain: [forceSign(mutate(BODY_R, (b) => { b.issued_at = '2016-12-31T23:58:00.000Z'; b.authority.time = { not_before: '2016-12-31T23:58:00.000Z', not_after: '2016-12-31T23:58:60.000Z' } }), 'principal')],
   contextOverrides: { now: '2016-12-31T23:58:30.000Z' },
   expectedState: 'invalid', expectedCode: 'NONCANONICAL_VALUE', expectedIndex: 0,
-  lines: 'RFC 3339 section 5.7 and Appendix D',
-  note: 'RFC 3339 section 5.7 and Appendix D admit second 60 only as 23:59:60 on the last day of a month; minute 58 is not minute 59. issued_at and time.not_before are both 2016-12-31T23:58:00.000Z and now is 2016-12-31T23:58:30.000Z, so the window is well-formed, non-empty and contains now, and the only fault is the minute on not_after.',
+  lines: 'draft-pidlisnyi-aps-04 section 4.3',
+  note: 'draft-pidlisnyi-aps-04 section 4.3 rejects the timestamp second value 60 wherever it appears, including 23:59:60 at month end. issued_at and time.not_before are both 2016-12-31T23:58:00.000Z and now is 2016-12-31T23:58:30.000Z, so the window is well-formed, non-empty and contains now, and the only fault is the minute on not_after.',
+})
+
+{
+  const RL = issue(mutate(BODY_R, (b) => {
+    b.issued_at = '2016-12-31T23:59:59.000Z'
+    b.authority.time = { not_before: '2016-12-31T23:59:59.000Z', not_after: '2017-01-01T00:00:01.000Z' }
+  }), 'principal')
+  const CL = forceSign(mutate(BODY_C1, (b) => {
+    b.parent_delegation_id = RL.delegation_id
+    b.issued_at = '2016-12-31T23:59:60.000Z'
+    b.authority.time = { not_before: '2016-12-31T23:59:60.000Z', not_after: '2017-01-01T00:00:00.500Z' }
+  }), 'agent-a')
+  pushChainCase({
+    id: 'AD-N-S68', title: 'Child issued_at and time.not_before second 60 at 23:59 on the last day of a month (formerly AD-P16)', chain: [RL, CL],
+    contextOverrides: { now: '2017-01-01T00:00:00.250Z' },
+    expectedState: 'invalid', expectedCode: 'NONCANONICAL_VALUE', expectedIndex: 1,
+    lines: 'draft-pidlisnyi-aps-04 section 4.3',
+    note: 'Formerly AD-P16, which expected state valid with now 2016-12-31T23:59:60.500Z. Releases up to 4.3.0 (Python) and 8.2.0 (TypeScript) accepted it. draft-pidlisnyi-aps-04 section 4.3 rejects the timestamp second value 60 wherever it appears, including 23:59:60 at month end. now here is 2017-01-01T00:00:00.250Z, a canonical instant inside both windows, so the only fault is second 60 in the child.',
+  })
+}
+
+pushChainCase({
+  id: 'AD-N-S69', title: 'time.not_after second 60 at 23:59 on the last day of June (formerly AD-P22)',
+  chain: [forceSign(mutate(BODY_R, (b) => { b.issued_at = '2026-06-30T23:00:00.000Z'; b.authority.time = { not_before: '2026-06-30T23:00:00.000Z', not_after: '2026-06-30T23:59:60.500Z' } }), 'principal')],
+  contextOverrides: { now: '2026-06-30T23:59:59.000Z' },
+  expectedState: 'invalid', expectedCode: 'NONCANONICAL_VALUE', expectedIndex: 0,
+  lines: 'draft-pidlisnyi-aps-04 section 4.3',
+  note: 'Formerly AD-P22, which expected state valid with now 2026-06-30T23:59:60.000Z. Releases up to 4.3.0 (Python) and 8.2.0 (TypeScript) accepted it. draft-pidlisnyi-aps-04 section 4.3 rejects the timestamp second value 60 wherever it appears, including 23:59:60 at month end. now here is 2026-06-30T23:59:59.000Z, a canonical instant inside the window, so the only fault is second 60 on not_after.',
 })
 
 // -------------------------------------------------------------------------
@@ -1205,7 +1226,11 @@ facetCase('AD-N-F13', 'Reversibility ceiling widened', 'L553-566', "Child ceilin
   [R, forceSign(mutate(BODY_C1, (b) => { b.authority.reversibility.ceiling = 'irreversible' }), 'agent-a')])
 
 {
-  const RL2 = issue(mutate(BODY_R, (b) => {
+  // AD-N-F14 carried second 60 in both records and expected TIME_WIDENING.
+  // Under draft-pidlisnyi-aps-04 section 4.3 the same chain is AD-N-S70
+  // (NONCANONICAL_VALUE on the root), and AD-N-F15 keeps the year-boundary
+  // widening check with second 59.
+  const RL2 = forceSign(mutate(BODY_R, (b) => {
     b.issued_at = '2016-12-31T23:59:59.000Z'
     b.authority.time = { not_before: '2016-12-31T23:59:59.000Z', not_after: '2016-12-31T23:59:60.999Z' }
   }), 'principal')
@@ -1215,10 +1240,27 @@ facetCase('AD-N-F13', 'Reversibility ceiling widened', 'L553-566', "Child ceilin
     b.authority.time = { not_before: '2016-12-31T23:59:60.000Z', not_after: '2017-01-01T00:00:00.000Z' }
   }), 'agent-a')
   pushChainCase({
-    id: 'AD-N-F14', title: "Child not_after later than the parent's second-60 not_after widens time", chain: [RL2, CL2],
-    contextOverrides: { now: '2016-12-31T23:59:60.500Z' },
+    id: 'AD-N-S70', title: 'Root and child both carry second 60 at 23:59 on the last day of a month (formerly AD-N-F14)', chain: [RL2, CL2],
+    contextOverrides: { now: '2016-12-31T23:59:59.500Z' },
+    expectedState: 'invalid', expectedCode: 'NONCANONICAL_VALUE', expectedIndex: 0,
+    lines: 'draft-pidlisnyi-aps-04 section 4.3',
+    note: 'Formerly AD-N-F14, which expected TIME_WIDENING at index 1 with now 2016-12-31T23:59:60.500Z. Releases up to 4.3.0 (Python) and 8.2.0 (TypeScript) accepted both records. draft-pidlisnyi-aps-04 section 4.3 rejects the timestamp second value 60 wherever it appears, including 23:59:60 at month end. The root\'s not_after is the first fault in chain order.',
+  })
+
+  const RL3 = issue(mutate(BODY_R, (b) => {
+    b.issued_at = '2016-12-31T23:59:59.000Z'
+    b.authority.time = { not_before: '2016-12-31T23:59:59.000Z', not_after: '2016-12-31T23:59:59.999Z' }
+  }), 'principal')
+  const CL3 = forceSign(mutate(BODY_C1, (b) => {
+    b.parent_delegation_id = RL3.delegation_id
+    b.issued_at = '2016-12-31T23:59:59.500Z'
+    b.authority.time = { not_before: '2016-12-31T23:59:59.500Z', not_after: '2017-01-01T00:00:00.000Z' }
+  }), 'agent-a')
+  pushChainCase({
+    id: 'AD-N-F15', title: "Child not_after in the next year widens the parent's second-59 not_after", chain: [RL3, CL3],
+    contextOverrides: { now: '2016-12-31T23:59:59.750Z' },
     expectedState: 'invalid', expectedCode: 'TIME_WIDENING', expectedIndex: 1,
-    lines: 'RFC 3339 section 5.1', note: 'As strings, "2017-01-01T00:00:00.000Z" sorts after "2016-12-31T23:59:60.999Z", so the child\'s not_after is later than the parent\'s.',
+    lines: 'RFC 3339 section 5.1', note: 'As strings, "2017-01-01T00:00:00.000Z" sorts after "2016-12-31T23:59:59.999Z", so the child\'s not_after is later than the parent\'s.',
   })
 }
 

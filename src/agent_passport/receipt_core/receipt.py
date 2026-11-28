@@ -51,9 +51,8 @@ def _days_in_month(year: int, month: int) -> int:
 def _is_exact_utc_milliseconds(value: str) -> bool:
     # Regex plus integer calendar arithmetic, no datetime.strptime/strftime: strftime's
     # platform-dependent zero-padding below year 1000 and datetime's refusal of year 0000
-    # are not rules the draft states (draft line 986). Second 60 is RFC 3339 section 5.7
-    # with Appendix D: valid only at 23:59 on the last day of its month; no leap-second
-    # table is consulted or needed.
+    # are not rules the draft states (draft line 986). Second 60 is rejected, as
+    # draft-pidlisnyi-aps-04 section 4.3 requires.
     match = UTC_MS.fullmatch(value)
     if not match:
         return False
@@ -66,8 +65,7 @@ def _is_exact_utc_milliseconds(value: str) -> bool:
         return False
     if not 0 <= minute <= 59:
         return False
-    if second == 60:
-        return hour == 23 and minute == 59 and day == _days_in_month(year, month)
+    # draft-pidlisnyi-aps-04 section 4.3: seconds 00 through 59 everywhere.
     return 0 <= second <= 59
 
 

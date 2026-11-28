@@ -92,7 +92,7 @@ const FAILURE_CODES = [
   { code: 'not_string', meaning: 'a string field holds a non-string (number, null, array, object)', draft_lines: '789-799' },
   { code: 'empty_string', meaning: 'a string field or a scope element is ""', draft_lines: '798-799' },
   { code: 'bad_hex', meaning: 'payload_ref not 64 lowercase hex, or nonce not 32 lowercase hex', draft_lines: '793-794, 797-798, 815' },
-  { code: 'bad_timestamp', meaning: 'issued_at not exactly YYYY-MM-DDTHH:MM:SS.sssZ, or not a valid calendar instant; second 60 is valid only at 23:59 on the last day of its month (RFC 3339 section 5.7 and Appendix D), every other second-60 value is invalid', draft_lines: '796-797, 815' },
+  { code: 'bad_timestamp', meaning: 'issued_at not exactly YYYY-MM-DDTHH:MM:SS.sssZ, or not a valid calendar instant with seconds 00 through 59, so second 60 is invalid wherever it appears (draft-pidlisnyi-aps-04 section 4.3)', draft_lines: '796-797, 815' },
   { code: 'scope_not_array', meaning: 'scope_required is not an array', draft_lines: '794' },
   { code: 'scope_not_canonical', meaning: 'scope array not NFC, not sorted by UTF-8 bytes, or not duplicate-free', draft_lines: '794-796, 814, 822-824' },
   { code: 'lone_surrogate', meaning: 'a string contains an unpaired UTF-16 surrogate', draft_lines: '819-821' },
@@ -121,7 +121,7 @@ const EXPECTED_PROVENANCE_VALUES = {
     'fixes on its own, whether or not its provenance_note explains the rule; every payload_ref digest, a ' +
     'single canonicalization step over an arbitrary I-JSON payload with no validation branches to review; ' +
     'and every accepted object digest computed straight from the section 4.1 formula with canonicalizeJCS, ' +
-    "rather than trusted from computeActionRefV2's own accept/reject decision, which is the leap-second and " +
+    "rather than trusted from computeActionRefV2's own accept/reject decision, which is the " +
     'noncharacter-accept cases and is why their provenance_note says so.',
   'ts-conformant-regression':
     "The expected result rests on the corrected TypeScript SDK's own decision for a construction the draft " +
@@ -560,16 +560,7 @@ for (const c of objectCases) {
 }
 
 // -------------------------------------------------------------------------
-// action_ref cases, entry "object": issued_at with second 60 (leap second).
-// RFC 3339 section 5.7 admits second 60 only at 23:59 on the last day of
-// its month (Appendix D writes it "YYYY-MM-DDT23:59:60Z"), and section 4.1
-// names RFC 3339, so the draft text itself accepts these, independent of
-// what the TypeScript SDK's own computeActionRefV2 does. The expected
-// digest therefore comes straight from the section 4.1 formula (domain tag
-// + canonicalizeJCS), not from calling computeActionRefV2; it does not
-// decide the expected result here. (AR-P18, the accepted case at hour 12,
-// moved out of this list once RFC 3339 section 5.7 was applied: see AR-N38
-// below.)
+// canonicalizeJCS is used by the section 4.1 formula checks below.
 // -------------------------------------------------------------------------
 
 const canonicalJcsModuleUrl = new URL('src/core/canonical-jcs.ts', `file://${tsRepo}/`).href
@@ -577,84 +568,57 @@ const { canonicalizeJCS } = (await import(canonicalJcsModuleUrl)) as {
   canonicalizeJCS: (value: unknown) => string
 }
 
-const LEAP_SECOND_PROVENANCE_NOTE =
-  'RFC 3339 section 5.7 and Appendix D admit second 60 only as 23:59:60 on the last day of a month, ' +
-  'in UTC ("Z"); this issued_at meets that rule, so it is valid. The expected digest is computed from ' +
-  'the section 4.1 formula (APS-ACTION-REF-V2, one zero byte, JCS of the input object) with ' +
-  'canonicalizeJCS, not taken from computeActionRefV2.'
+// -------------------------------------------------------------------------
+// action_ref cases, entry "object": second 60 rejected wherever it appears.
+// draft-pidlisnyi-aps-04 section 4.3 rejects the timestamp second value 60,
+// including 23:59:60 at month end. AR-N38 was AR-P18 (an accepted
+// leap-second case at hour 12). AR-N39 and AR-N40 put the :60 on a day that
+// is not the month's last and on minute 58. AR-N45, AR-N46 and AR-N47 were
+// AR-P17, AR-P19 and AR-P20, the month-end 23:59:60 values that earlier
+// releases accepted. The TS reference must reject every one of them, or this
+// script stops without writing.
+// -------------------------------------------------------------------------
 
-const leapSecondCases: { id: string; input: Record<string, unknown>; draftLines?: string }[] = [
-  { id: 'AR-P17', input: base({ issued_at: '2016-12-31T23:59:60.000Z' }) },
-  { id: 'AR-P19', input: base({ issued_at: '2026-06-30T23:59:60.000Z' }), draftLines: '796-797' },
-  { id: 'AR-P20', input: base({ issued_at: '2028-02-29T23:59:60.000Z' }), draftLines: '796-797' },
-]
+const SECOND_60_RULE =
+  'draft-pidlisnyi-aps-04 section 4.3 rejects the timestamp second value 60 wherever it appears, including 23:59:60 at month end.'
 
-for (const c of leapSecondCases) {
-  const digest = createHash('sha256')
-    .update('APS-ACTION-REF-V2\0' + canonicalizeJCS(c.input), 'utf8')
-    .digest('hex')
-
-  let tsBehaviour: Record<string, unknown>
-  try {
-    const tsRef = computeActionRefV2(c.input)
-    if (tsRef !== digest) {
-      fail(`${c.id}: TS computeActionRefV2 accepted with a different digest than the section 4.1 formula (${tsRef} vs ${digest})`)
-    }
-    tsBehaviour = { behaviour: 'accepts', action_ref: tsRef }
-  } catch (e) {
-    tsBehaviour = {
-      behaviour: 'rejects',
-      message: (e as Error).message,
-      note: 'TypeScript SDK behaviour at the pinned commit differs from the draft text',
-    }
-  }
-
-  actionRefById.set(c.id, digest)
-  record('object', 'draft-derived')
-  cases.push({
-    id: c.id,
-    entry: 'object',
-    input: c.input,
-    expected: { result: 'accept', action_ref: digest },
-    expected_provenance: 'draft-derived',
-    draft_lines: c.draftLines ?? '807-808',
-    provenance_note: LEAP_SECOND_PROVENANCE_NOTE,
-    ts_behaviour: tsBehaviour,
-  })
+function formerlyAccepted(oldId: string, oldDigest: string): string {
+  return (
+    `Formerly ${oldId}, an accept case with action_ref ${oldDigest}. Releases up to 4.3.0 (Python) and ` +
+    '8.2.0 (TypeScript) accepted this issued_at. ' + SECOND_60_RULE
+  )
 }
-
-// -------------------------------------------------------------------------
-// action_ref cases, entry "object": second 60 rejected outside 23:59 on a
-// month's last day. AR-N38 was AR-P18 (an accepted leap-second case) before
-// RFC 3339 section 5.7 was applied to this surface: hour 12 is neither the
-// hour nor the minute of a leap second, so it is now a rejection. AR-N39
-// and AR-N40 add two further ways a :60 value can miss the rule (wrong day,
-// wrong minute). All three are draft-derived from the RFC 3339 section 5.7
-// / Appendix D rule cited in their provenance_note.
-// -------------------------------------------------------------------------
 
 const secondSixtyRejectCases: { id: string; input: Record<string, unknown>; note: string }[] = [
   {
     id: 'AR-N38',
     input: base({ issued_at: '2026-04-08T12:00:60.000Z' }),
-    note:
-      'This case was AR-P18, an accepted leap-second case, before RFC 3339 section 5.7 was applied here: ' +
-      'RFC 3339 section 5.7 and Appendix D admit second 60 only as 23:59:60 on the last day of a month, and ' +
-      '12:00:60 is neither hour 23 nor minute 59, so it is now a rejection.',
+    note: 'This case was AR-P18, an accepted leap-second case, before second 60 was restricted. ' + SECOND_60_RULE,
   },
   {
     id: 'AR-N39',
     input: base({ issued_at: '2026-06-29T23:59:60.000Z' }),
-    note:
-      'RFC 3339 section 5.7 and Appendix D admit second 60 only as 23:59:60 on the last day of a month; ' +
-      'June 2026 has 30 days, so the 29th is not the last day of that month.',
+    note: SECOND_60_RULE,
   },
   {
     id: 'AR-N40',
     input: base({ issued_at: '2016-12-31T23:58:60.000Z' }),
-    note:
-      'RFC 3339 section 5.7 and Appendix D admit second 60 only as 23:59:60 on the last day of a month; ' +
-      'minute 58 is not minute 59.',
+    note: SECOND_60_RULE,
+  },
+  {
+    id: 'AR-N45',
+    input: base({ issued_at: '2016-12-31T23:59:60.000Z' }),
+    note: formerlyAccepted('AR-P17', '970594ab1ede3ececd07231e045f2764fc1b5cefad1017df556f98d41ab5a5eb'),
+  },
+  {
+    id: 'AR-N46',
+    input: base({ issued_at: '2026-06-30T23:59:60.000Z' }),
+    note: formerlyAccepted('AR-P19', 'fd44b4ee89020be294f8faa64968566d7a5589e8392e5a23f2bafc24c9fef1d1'),
+  },
+  {
+    id: 'AR-N47',
+    input: base({ issued_at: '2028-02-29T23:59:60.000Z' }),
+    note: formerlyAccepted('AR-P20', 'ef4dc5abffef56e46dc797c5ee6b2a4c920cb2e44ae3108d96f1d29e35072bc2'),
   },
 ]
 
