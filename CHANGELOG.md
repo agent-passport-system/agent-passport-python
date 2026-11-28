@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 4.3.1 (2026-11-28)
+
+### Timestamp conformance correction
+
+APS timestamp fields now consistently reject second 60, as the APS timestamp profile of draft-pidlisnyi-aps-04 sections 4.3 and 5.2 requires. This profile is narrower than RFC 3339, which permits second 60 for an actual leap second. Earlier versions accepted `23:59:60` on the last day of a month on the surfaces listed under Corrections below. Those inputs are now rejected rather than accepted. This correction aligns the implementation with the existing protocol requirements. Historical signed artifacts are unchanged, and the vector files that recorded the earlier acceptance remain unchanged at tag `v4.3.0`, where they describe what that release did. Regression tests keep valid month-end and year-boundary timestamps with second 59 accepted.
+
+This release also carries two corrections the TypeScript SDK shipped in 8.2.0, listed next.
 
 ### Behavior change
 
