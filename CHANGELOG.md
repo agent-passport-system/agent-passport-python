@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Breaking change, proposed 5.0.0
+
+- Budget reservations require an opaque verified chain from the ledger's own configured verifier, matching TypeScript 9.0.0. Create the verifier with `create_authority_chain_verifier`, verify with `verify_authority_chain_for_budget`, and pass the successful result's `chain` to `reserve`. Record lists no longer qualify.
+- The ledger checks registered handle identity, verifier identity and consumer time before arguments, footprint and idempotency. Refusals return `AUTHORITY_UNVERIFIED`, `AUTHORITY_CONTEXT_MISMATCH` or `AUTHORITY_STALE` without changing ledger state. Optional `now` and `max_verification_age_ms` control consumption time.
+- Selection takes `verifier` in place of separate verification options and carries the same verified snapshot into reservation. Custom reservers use `consume_verified_authority_chain` before reads or mutations. Existing budget arithmetic and lifecycle behavior remain in place.
+- Verification context records policy and revocation source identifiers, evaluation and completion times, the validity intersection and revocation query intervals. Query times do not establish source freshness. Reverify current authority and revocation before dispatch. `mark_dispatched` does not verify authority.
+- Chain selection without a spend requirement no longer reports `scope_covered` for a chain that expired before its verification completed. It checks the handle at the verification completion time and reports `AUTHORITY_STALE` as undecided. TypeScript has the same correction.
+- A maximum verification age of an unexpected type is refused with `AUTHORITY_STALE` without running any caller equality code.
+- The consumer clock runs under the ledger lock and must not call back into the same ledger.
+- Verified records are `FrozenMapping` objects instead of `types.MappingProxyType`, whose comparison hands the backing `dict` to the other operand. The registry keeps records and context separate from the handle's public view, and consumption returns copies.
+- Chain selection checks dictionary key types before its presentation lookup and reads a custom reserver's result inside the exception guard, so neither runs caller code unguarded.
+- See [MIGRATION.md](MIGRATION.md). The package version remains unchanged pending a human release decision.
+
 ## 4.3.2 (2026-11-28)
 
 ### Corrections

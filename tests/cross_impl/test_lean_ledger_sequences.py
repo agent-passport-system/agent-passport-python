@@ -7,12 +7,8 @@ usd/eur to APS units, and pass decimal quantities to reserve. Dispatch, commit
 and cancel call their Python counterparts. Compare results and full state after
 every step, including keys outside the model's view and charged ids as sets.
 
-Python's reserve accepts record lists and has no 9.x verified-chain boundary.
-We therefore pass the signed records directly, without a verifier. The two
-TypeScript checks that do not apply are verifyAuthorityChainForBudget accepting
-or refusing record lists, and reserve on raw records returning AUTHORITY_UNVERIFIED.
-Model REFUSED steps must instead return CONFLICT from Python's structural chain
-checks. No other result is translated, and refused steps still check full state.
+Budget verification must accept every usable chain and refuse model REFUSED
+chains. Raw record lists must return AUTHORITY_UNVERIFIED without state changes.
 These sequences test model correspondence, not refinement or reserve authorization.
 """
 
@@ -35,9 +31,14 @@ from agent_passport.v2.authority_delegation import (
     REVERSIBILITY_PROFILE_V1,
     SCOPE_PROFILE_V1,
     VALUES_PROFILE_V1,
+    AuthorityChainVerifier,
+    AuthorityVerifierConfig,
     InMemoryAuthorityBudgetLedger,
+    VerifiedAuthorityChain,
+    create_authority_chain_verifier,
     issue_authority_delegation,
     issue_sub_authority_delegation,
+    verify_authority_chain_for_budget,
 )
 
 
@@ -115,6 +116,7 @@ class _Registry:
     records: dict[int, dict[str, object]]
     lean_id: dict[str, int]
     bounded: set[int]
+    verifier: AuthorityChainVerifier
 
 
 @pytest.fixture(scope="module")
@@ -191,7 +193,12 @@ def registry() -> _Registry:
             )
         records[member["id"]] = record
 
+    verifier = create_authority_chain_verifier(AuthorityVerifierConfig(
+        "lean-ledger-sequences", "test-active", lambda: _instant(30, 0),
+        resolve_key, lambda _root: True, lambda _record: "active",
+    ))
     return _Registry(
+        verifier=verifier,
         records=records,
         lean_id={
             cast(str, record["delegation_id"]): mid for mid, record in records.items()
@@ -226,26 +233,35 @@ def _observed(ledger: InMemoryAuthorityBudgetLedger, registry: _Registry) -> _Ex
 
 
 def _replay(sequence: list[_Step], si: int, registry: _Registry) -> int:
-    ledger = InMemoryAuthorityBudgetLedger()
+    ledger = InMemoryAuthorityBudgetLedger(registry.verifier, now=lambda: _instant(30, 0))
     refused = 0
     for ti, step in enumerate(sequence):
         op = step["do"]
         where = f"sequence {si} step {ti} {json.dumps(op, sort_keys=True)}"
         if op["op"] == "reserve":
+            raw = [registry.records[mid] for mid in op["chain"]]
+            checked = verify_authority_chain_for_budget(raw, registry.verifier)
+            if step["expect"] == "REFUSED":
+                assert not checked.ok, f"{where}: verifier accepted a refused chain"
+                before = copy.deepcopy((ledger._counters, ledger._reservations))
+                # Deliberate negative runtime input despite the handle-only annotation.
+                candidate = cast(VerifiedAuthorityChain, raw)
+            else:
+                assert checked.ok, f"{where}: verification failed: {checked.result}"
+                candidate = checked.chain
             result = ledger.reserve(
-                [registry.records[mid] for mid in op["chain"]],
+                candidate,
                 _action_ref(op["ref"]),
                 _UNIT[op["unit"]],
                 str(op["amount"]),
             )
             if step["expect"] == "REFUSED":
-                # Python's existing boundary checks linkage inside reserve.
-                # Require its exact refusal before mapping to the model label.
                 assert (result.ok, result.code, result.state) == (
                     False,
-                    "CONFLICT",
+                    "AUTHORITY_UNVERIFIED",
                     None,
                 ), f"{where}: refused chain returned {result!r}"
+                assert (ledger._counters, ledger._reservations) == before, where
                 code = "REFUSED"
                 refused += 1
             else:

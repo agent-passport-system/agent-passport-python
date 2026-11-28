@@ -10,9 +10,13 @@ object.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Optional, Protocol
+from typing import Protocol
 
-from ..authority_delegation.types import AuthorityValidationResult, BudgetOperationResult
+from ..authority_delegation.types import (
+    AuthorityValidationResult,
+    BudgetOperationResult,
+    VerifiedAuthorityChain,
+)
 
 
 @dataclass(frozen=True)
@@ -32,7 +36,7 @@ class HeldChain:
     """
 
     chain_id: str
-    chain: Any
+    chain: object
 
 
 @dataclass(frozen=True)
@@ -62,7 +66,11 @@ class AuthorityBudgetReserver(Protocol):
     """
 
     def reserve(
-        self, verified_chain: Any, action_ref: str, unit: str, amount_string: str
+        self,
+        verified_chain: VerifiedAuthorityChain,
+        action_ref: str,
+        unit: str,
+        amount_string: str,
     ) -> BudgetOperationResult:  # pragma: no cover - structural type
         ...
 
@@ -95,7 +103,7 @@ class ChainEvaluation:
     chain_id: str
     outcome: str
     code: str
-    chain_state: Optional[str]
+    chain_state: str | None
 
 
 #: This module's own evaluation codes, the ones that come from neither chain
@@ -198,20 +206,20 @@ class SelectionOutcome:
     """
 
     selected: bool
-    chain_id: Optional[str]
+    chain_id: str | None
     #: Every candidate this call evaluated, in the order it evaluated them.
     evaluations: tuple[ChainEvaluation, ...] = ()
     #: The selected chain's own verification result, unchanged from the chain verifier.
-    result: Optional[AuthorityValidationResult] = None
-    code: Optional[str] = None
+    result: AuthorityValidationResult | None = None
+    code: str | None = None
     #: PROPOSED, not draft-03. The chain the action had selected, when this call switched away.
-    switched_from: Optional[str] = None
+    switched_from: str | None = None
     #: PROPOSED, not draft-03. The opaque reference given for that switch, recorded, not interpreted.
-    fallback_ref: Optional[str] = None
+    fallback_ref: str | None = None
     #: PROPOSED, not draft-03. True when the call was allowed to look past the chain the action
     #: selected. False means no other held chain was read at all, which is the observable
     #: difference between a refusal and a silent switch.
-    fallback_considered: Optional[bool] = None
+    fallback_considered: bool | None = None
 
 
 #: This implementation's own ceiling on held entries. draft-03 states none.

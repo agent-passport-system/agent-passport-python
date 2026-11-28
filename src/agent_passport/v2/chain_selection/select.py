@@ -21,27 +21,29 @@ here ever holds two chains' scope grants or spend ceilings in one comparison.
 Each held chain is verified, scope-checked and budget-checked alone, and the
 result names one ``chain_id``, never a set.
 
-There is no wall clock anywhere in this module. ``now`` is a required
-keyword-only argument supplied by the caller, exactly as the chain verifier
-takes it.
+Verification uses the configured verifier clock and callbacks. The same verified
+handle passes from scope checking into reservation.
 """
 
 from __future__ import annotations
 
-import copy
 import re
-from collections.abc import Callable
-from typing import Any, Optional, cast
+from typing import TypedDict, cast
 
 from ..authority_delegation.scope import is_valid_scope_grant, scope_grant_covers
-from ..authority_delegation.types import AuthorityValidationResult
-from ..authority_delegation.verify import verify_authority_delegation_chain
+from ..authority_delegation.types import (
+    AuthorityChainVerifier,
+    AuthorityValidationResult,
+    VerifiedAuthorityChain,
+)
+from ..authority_delegation.verify import (
+    consume_verified_authority_chain,
+    verify_authority_chain_for_budget,
+)
 from .types import (
     HELD_SET_CEILING,
     AuthorityBudgetReserver,
     ChainEvaluation,
-    FallbackAuthorizationV0,
-    HeldChain,
     RequiredSpendV1,
     SelectionOutcome,
 )
@@ -53,18 +55,26 @@ _QUANTITY = re.compile(r"^(0|[1-9][0-9]*)$")
 
 _MISSING = object()
 
-# The resolver callables this module accepts and passes straight through to
-# verify_authority_delegation_chain, annotated here so the two stable entry points
-# below carry a checked signature. They are the caller's, exactly as the chain
-# verifier takes them: nothing in this module constructs one.
-_ResolveVerificationKey = Callable[..., Any]
-_TrustRoot = Callable[..., Any]
-_ResolveRevocation = Callable[..., Any]
-_HeldPair = tuple[str, Any]
-_Requirement = tuple[list[str], Optional[RequiredSpendV1]]
+_HeldPair = tuple[str, object]
+_Requirement = tuple[list[str], RequiredSpendV1 | None]
+_Evaluated = tuple[
+    ChainEvaluation, AuthorityValidationResult | None, VerifiedAuthorityChain | None
+]
 
 
-def _read_held_set(held: Any) -> list[_HeldPair] | str:
+class _Scope(TypedDict):
+    grants: tuple[str, ...]
+
+
+class _ScopeAuthority(TypedDict):
+    scope: _Scope
+
+
+class _ScopeRecord(TypedDict):
+    authority: _ScopeAuthority
+
+
+def _read_held_set(held: object) -> list[_HeldPair] | str:
     """Read the held set once, into this module's own list.
 
     Every member of every held entry is read exactly here, so a caller object
@@ -82,7 +92,7 @@ def _read_held_set(held: Any) -> list[_HeldPair] | str:
         return "held_set_over_ceiling"
     if len(held) < 1:
         return "held_set_empty"
-    output: list[tuple[str, Any]] = []
+    output: list[tuple[str, object]] = []
     seen: set[str] = set()
     for entry in held:
         try:
@@ -92,7 +102,7 @@ def _read_held_set(held: Any) -> list[_HeldPair] | str:
             else:
                 chain_id = getattr(entry, "chain_id", _MISSING)
                 chain = getattr(entry, "chain", _MISSING)
-        except Exception:
+        except Exception:  # noqa: BLE001 - caller callbacks must fail closed
             return "held_chain_malformed"
         if type(chain_id) is not str or len(chain_id) == 0:
             return "held_chain_malformed"
@@ -105,7 +115,9 @@ def _read_held_set(held: Any) -> list[_HeldPair] | str:
     return output
 
 
-def _read_requirement(required_grants: Any, required_spend: Any) -> Optional[_Requirement]:
+def _read_requirement(
+    required_grants: object, required_spend: object
+) -> _Requirement | None:
     """Read the action's requirement once, the same way and for the same reason.
 
     Returns (grants, spend) or None.
@@ -132,7 +144,7 @@ def _read_requirement(required_grants: Any, required_spend: Any) -> Optional[_Re
             unit = getattr(required_spend, "unit", _MISSING)
             amount = getattr(required_spend, "amount", _MISSING)
             action_ref = getattr(required_spend, "action_ref", _MISSING)
-    except Exception:
+    except Exception:  # noqa: BLE001 - caller callbacks must fail closed
         return None
     if type(unit) is not str or len(unit) == 0:
         return None
@@ -145,16 +157,15 @@ def _read_requirement(required_grants: Any, required_spend: Any) -> Optional[_Re
 
 def _evaluate_held_chain(
     chain_id: str,
-    chain: Any,
+    chain: object,
     needed: list[str],
-    spend: Optional[RequiredSpendV1],
-    reserve_budget: Optional[AuthorityBudgetReserver],
+    spend: RequiredSpendV1 | None,
+    reserve_budget: AuthorityBudgetReserver | None,
     *,
-    now: str,
-    resolve_verification_key: _ResolveVerificationKey,
-    trust_root: _TrustRoot,
-    resolve_revocation: _ResolveRevocation,
-) -> tuple[ChainEvaluation, Optional[AuthorityValidationResult]]:
+    verifier: AuthorityChainVerifier,
+) -> tuple[
+    ChainEvaluation, AuthorityValidationResult | None, VerifiedAuthorityChain | None
+]:
     """Decide ONE held chain against the action.
 
     This function never sees another chain, and it is the only place a chain is
@@ -169,18 +180,37 @@ def _evaluate_held_chain(
     does not touch the ledger, which keeps a refusal from leaving a reservation
     behind.
 
-    Returns (ChainEvaluation, AuthorityValidationResult or None).
+    Returns the evaluation, validation result and retained handle.
     """
 
     def refuse(
-        code: str, chain_state: Optional[str]
-    ) -> tuple[ChainEvaluation, Optional[AuthorityValidationResult]]:
-        return ChainEvaluation(chain_id=chain_id, outcome="refuses", code=code, chain_state=chain_state), None
+        code: str, chain_state: str | None
+    ) -> tuple[
+        ChainEvaluation, AuthorityValidationResult | None, VerifiedAuthorityChain | None
+    ]:
+        return (
+            ChainEvaluation(
+                chain_id=chain_id, outcome="refuses", code=code, chain_state=chain_state
+            ),
+            None,
+            None,
+        )
 
     def undecided(
-        code: str, chain_state: Optional[str]
-    ) -> tuple[ChainEvaluation, Optional[AuthorityValidationResult]]:
-        return ChainEvaluation(chain_id=chain_id, outcome="undecided", code=code, chain_state=chain_state), None
+        code: str, chain_state: str | None
+    ) -> tuple[
+        ChainEvaluation, AuthorityValidationResult | None, VerifiedAuthorityChain | None
+    ]:
+        return (
+            ChainEvaluation(
+                chain_id=chain_id,
+                outcome="undecided",
+                code=code,
+                chain_state=chain_state,
+            ),
+            None,
+            None,
+        )
 
     # Presentation. A member after the first with a null parent_delegation_id is
     # a root, so this entry is two or more chains concatenated rather than one
@@ -192,25 +222,38 @@ def _evaluate_held_chain(
     if type(chain) is list or type(chain) is tuple:
         for i in range(1, len(chain)):
             member = chain[i]
-            if type(member) is dict and member.get("parent_delegation_id", _MISSING) is None:
+            # Check the key types first: looking up a key in a dict that holds a
+            # non-string key with a colliding hash would run that key's __eq__.
+            if (
+                type(member) is dict
+                and all(type(key) is str for key in member)
+                and member.get("parent_delegation_id", _MISSING) is None
+            ):
                 return refuse("chain_set_presented_as_one", None)
 
-    result = verify_authority_delegation_chain(
-        chain,
-        now=now,
-        resolve_verification_key=resolve_verification_key,
-        trust_root=trust_root,
-        resolve_revocation=resolve_revocation,
-    )
-    if result.state != "valid":
+    checked = verify_authority_chain_for_budget(chain, verifier)
+    result = checked.result
+    if not checked.ok:
         code = result.failures[0].code if result.failures else result.state
-        return refuse(code, result.state) if result.state == "invalid" else undecided(code, result.state)
-
-    # Every record has now passed the chain verifier, so each one is a plain JSON
-    # value of exact types and bounded depth: copying it runs no caller code, and
-    # the copy is what the reserver is handed, so a caller writing to its own
-    # dicts after this point changes nothing a reservation was made against.
-    records = [copy.deepcopy(chain[i]) for i in range(len(chain))]
+        return (
+            refuse(code, result.state)
+            if result.state == "invalid"
+            else undecided(code, result.state)
+        )
+    verified = checked.chain
+    # Current authority. Verification checks the validity window at its evaluation time,
+    # so a chain can expire before verification completes and still yield a handle that
+    # describes that historical result. Selection decides about using the chain now, so
+    # the handle must still be inside its window at the time verification completed.
+    # The reservation path checks this again at the ledger's own clock.
+    completed_at = verified.context.verified_at
+    current = consume_verified_authority_chain(
+        verified, verifier, now=lambda: completed_at
+    )
+    if not current.ok:
+        return undecided(current.code, result.state)
+    # Scope is read from the registered records, not from the handle's public view.
+    records = cast(tuple[_ScopeRecord, ...], current.records)
 
     # Scope. The leaf's grants are what the chain's own narrowing has already
     # reduced the root's grants to, which verification above established.
@@ -221,28 +264,67 @@ def _evaluate_held_chain(
 
     if spend is None:
         return (
-            ChainEvaluation(chain_id=chain_id, outcome="authorizes", code="scope_covered", chain_state=result.state),
+            ChainEvaluation(
+                chain_id=chain_id,
+                outcome="authorizes",
+                code="scope_covered",
+                chain_state=result.state,
+            ),
             result,
+            verified,
         )
+    return _admit_budget(chain_id, result, verified, spend, reserve_budget)
+
+
+def _admit_budget(
+    chain_id: str,
+    result: AuthorityValidationResult | None,
+    verified: VerifiedAuthorityChain | None,
+    spend: RequiredSpendV1,
+    reserve_budget: AuthorityBudgetReserver | None,
+) -> _Evaluated:
+    assert result is not None and verified is not None
+
+    def undecided(code: str, state: str) -> _Evaluated:
+        return ChainEvaluation(chain_id, "undecided", code, state), None, None
+
+    def refuse(code: str, state: str) -> _Evaluated:
+        return ChainEvaluation(chain_id, "refuses", code, state), None, None
+
     if reserve_budget is None:
         # Not established, not a refusal: nothing was learned about whether this
         # chain's ceiling covers the amount.
         return undecided("spend_ledger_unavailable", result.state)
     try:
-        reservation = reserve_budget.reserve(records, spend.action_ref, spend.unit, spend.amount)
-    except Exception:
+        reservation = reserve_budget.reserve(
+            verified, spend.action_ref, spend.unit, spend.amount
+        )
+    except Exception:  # noqa: BLE001 - caller callbacks must fail closed
         return undecided("spend_ledger_unavailable", result.state)
-    reservation_code: Any = getattr(reservation, "code", None)
-    ok = getattr(reservation, "ok", None)
+    try:
+        reservation_code: object = getattr(reservation, "code", None)
+        ok = getattr(reservation, "ok", None)
+    except Exception:  # noqa: BLE001 - caller results must fail closed
+        return undecided("spend_ledger_unavailable", result.state)
     if type(reservation_code) is not str:
         return undecided("spend_ledger_unavailable", result.state)
     if ok is not True:
+        if reservation_code in (
+            "AUTHORITY_UNVERIFIED",
+            "AUTHORITY_CONTEXT_MISMATCH",
+            "AUTHORITY_STALE",
+        ):
+            return undecided(reservation_code, result.state)
         return refuse(reservation_code, result.state)
     return (
         ChainEvaluation(
-            chain_id=chain_id, outcome="authorizes", code=reservation_code, chain_state=result.state
+            chain_id=chain_id,
+            outcome="authorizes",
+            code=reservation_code,
+            chain_state=result.state,
         ),
         result,
+        verified,
     )
 
 
@@ -263,15 +345,12 @@ def _failure_for(evaluations: list[ChainEvaluation]) -> str:
 
 
 def select_chain_for_action(
-    held: Any,
+    held: object,
     *,
-    required_grants: Any,
-    required_spend: Any = None,
-    now: str,
-    resolve_verification_key: _ResolveVerificationKey,
-    trust_root: _TrustRoot,
-    resolve_revocation: _ResolveRevocation,
-    reserve_budget: Optional[AuthorityBudgetReserver] = None,
+    required_grants: object,
+    required_spend: object = None,
+    verifier: AuthorityChainVerifier,
+    reserve_budget: AuthorityBudgetReserver | None = None,
 ) -> SelectionOutcome:
     """Select the one chain an action is decided against, out of the set an agent holds.
 
@@ -302,78 +381,91 @@ def select_chain_for_action(
     :func:`select_with_fallback`. This function does not know that a previous
     selection existed and cannot report a switch.
 
-    Nothing here reads a clock, a random source or the network. This function
-    never raises.
+    Verification uses the supplied verifier clock and callbacks.
     """
     read = _read_held_set(held)
     if type(read) is str:
-        return SelectionOutcome(selected=False, chain_id=None, code=read, evaluations=())
+        return SelectionOutcome(
+            selected=False, chain_id=None, code=read, evaluations=()
+        )
     # `type(...) is str` is this module's deliberate identity test: isinstance can run
     # caller code through __instancecheck__. mypy narrows the str branch from it but not
     # the list branch, so the cast states what the check established. No runtime effect.
     entries = cast(list[_HeldPair], read)
     requirement = _read_requirement(required_grants, required_spend)
     if requirement is None:
-        return SelectionOutcome(selected=False, chain_id=None, code="invalid_action_requirement", evaluations=())
+        return SelectionOutcome(
+            selected=False,
+            chain_id=None,
+            code="invalid_action_requirement",
+            evaluations=(),
+        )
     needed, spend = requirement
 
     evaluations: list[ChainEvaluation] = []
-    # Two passes over the candidates, because a reservation mutates a ledger and
-    # a refused scope check does not: every candidate is scope-checked with no
-    # spend requirement first, and only the one that wins is reserved against. A
-    # single pass would reserve against a chain that a later candidate replaces.
-    chosen: Optional[tuple[str, Any]] = None
-    chosen_result: Optional[AuthorityValidationResult] = None
+    # Verify candidates in order, then reserve only for the first scope-covered chain.
+    chosen: tuple[str, object] | None = None
+    chosen_result: AuthorityValidationResult | None = None
+    chosen_verified: VerifiedAuthorityChain | None = None
     for chain_id, chain in entries:
-        evaluation, result = _evaluate_held_chain(
-            chain_id, chain, needed, None, None,
-            now=now,
-            resolve_verification_key=resolve_verification_key,
-            trust_root=trust_root,
-            resolve_revocation=resolve_revocation,
+        evaluation, result, verified = _evaluate_held_chain(
+            chain_id,
+            chain,
+            needed,
+            None,
+            None,
+            verifier=verifier,
         )
         evaluations.append(evaluation)
         if evaluation.outcome == "authorizes":
             chosen = (chain_id, chain)
             chosen_result = result
+            chosen_verified = verified
             break
     if chosen is None or chosen_result is None:
         return SelectionOutcome(
-            selected=False, chain_id=None, code=_failure_for(evaluations), evaluations=tuple(evaluations)
+            selected=False,
+            chain_id=None,
+            code=_failure_for(evaluations),
+            evaluations=tuple(evaluations),
         )
     if spend is None:
         return SelectionOutcome(
-            selected=True, chain_id=chosen[0], result=chosen_result, evaluations=tuple(evaluations)
+            selected=True,
+            chain_id=chosen[0],
+            result=chosen_result,
+            evaluations=tuple(evaluations),
         )
-    # Re-evaluate the winner with the spend requirement attached. This is the
-    # only reservation this call makes.
-    evaluation, result = _evaluate_held_chain(
-        chosen[0], chosen[1], needed, spend, reserve_budget,
-        now=now,
-        resolve_verification_key=resolve_verification_key,
-        trust_root=trust_root,
-        resolve_revocation=resolve_revocation,
+    # Reserve the exact snapshot that passed scope checks, without verification again.
+    evaluation, result, _ = _admit_budget(
+        chosen[0],
+        chosen_result,
+        chosen_verified,
+        spend,
+        reserve_budget,
     )
     evaluations[-1] = evaluation
     if evaluation.outcome != "authorizes" or result is None:
         return SelectionOutcome(
-            selected=False, chain_id=None, code=_failure_for(evaluations), evaluations=tuple(evaluations)
+            selected=False,
+            chain_id=None,
+            code=_failure_for(evaluations),
+            evaluations=tuple(evaluations),
         )
-    return SelectionOutcome(selected=True, chain_id=chosen[0], result=result, evaluations=tuple(evaluations))
+    return SelectionOutcome(
+        selected=True, chain_id=chosen[0], result=result, evaluations=tuple(evaluations)
+    )
 
 
 def select_with_fallback(
-    held: Any,
+    held: object,
     *,
     preferred_chain_id: str,
-    fallback: Any,
-    required_grants: Any,
-    required_spend: Any = None,
-    now: str,
-    resolve_verification_key: _ResolveVerificationKey,
-    trust_root: _TrustRoot,
-    resolve_revocation: _ResolveRevocation,
-    reserve_budget: Optional[AuthorityBudgetReserver] = None,
+    fallback: object,
+    required_grants: object,
+    required_spend: object = None,
+    verifier: AuthorityChainVerifier,
+    reserve_budget: AuthorityBudgetReserver | None = None,
 ) -> SelectionOutcome:
     """Decide an action against the chain it already selected, and switch to another
     held chain only when the caller has explicitly authorized a switch.
@@ -408,12 +500,19 @@ def select_with_fallback(
     """
     read = _read_held_set(held)
     if type(read) is str:
-        return SelectionOutcome(selected=False, chain_id=None, code=read, evaluations=())
+        return SelectionOutcome(
+            selected=False, chain_id=None, code=read, evaluations=()
+        )
     # See the note in select_chain_for_action. No runtime effect.
     entries = cast(list[_HeldPair], read)
     requirement = _read_requirement(required_grants, required_spend)
     if requirement is None:
-        return SelectionOutcome(selected=False, chain_id=None, code="invalid_action_requirement", evaluations=())
+        return SelectionOutcome(
+            selected=False,
+            chain_id=None,
+            code="invalid_action_requirement",
+            evaluations=(),
+        )
     needed, spend = requirement
 
     preferred = None
@@ -423,34 +522,45 @@ def select_with_fallback(
                 preferred = entry
                 break
     if preferred is None:
-        return SelectionOutcome(selected=False, chain_id=None, code="preferred_chain_not_held", evaluations=())
+        return SelectionOutcome(
+            selected=False,
+            chain_id=None,
+            code="preferred_chain_not_held",
+            evaluations=(),
+        )
 
-    fallback_ref: Optional[str] = None
+    fallback_ref: str | None = None
     if fallback is not None:
         try:
             if type(fallback) is dict:
                 ref = fallback.get("authorization_ref", _MISSING)
             else:
                 ref = getattr(fallback, "authorization_ref", _MISSING)
-        except Exception:
+        except Exception:  # noqa: BLE001 - caller callbacks must fail closed
             ref = _MISSING
         # An authorization object with no usable reference is not an
         # authorization. Refusing to switch is the fail-closed answer: a switch
         # recorded with no reference would be exactly the invisible switch the
         # proposed rule above is about.
         if type(ref) is not str or len(ref) == 0:
-            return SelectionOutcome(selected=False, chain_id=None, code="invalid_action_requirement", evaluations=())
+            return SelectionOutcome(
+                selected=False,
+                chain_id=None,
+                code="invalid_action_requirement",
+                evaluations=(),
+            )
         fallback_ref = ref
 
     evaluations: list[ChainEvaluation] = []
 
-    def decide(chain_id: str, chain: Any) -> Optional[AuthorityValidationResult]:
-        evaluation, result = _evaluate_held_chain(
-            chain_id, chain, needed, None, None,
-            now=now,
-            resolve_verification_key=resolve_verification_key,
-            trust_root=trust_root,
-            resolve_revocation=resolve_revocation,
+    def decide(chain_id: str, chain: object) -> AuthorityValidationResult | None:
+        evaluation, result, verified = _evaluate_held_chain(
+            chain_id,
+            chain,
+            needed,
+            None,
+            None,
+            verifier=verifier,
         )
         if evaluation.outcome != "authorizes":
             evaluations.append(evaluation)
@@ -458,12 +568,12 @@ def select_with_fallback(
         if spend is None:
             evaluations.append(evaluation)
             return result
-        evaluation, result = _evaluate_held_chain(
-            chain_id, chain, needed, spend, reserve_budget,
-            now=now,
-            resolve_verification_key=resolve_verification_key,
-            trust_root=trust_root,
-            resolve_revocation=resolve_revocation,
+        evaluation, result, _ = _admit_budget(
+            chain_id,
+            result,
+            verified,
+            spend,
+            reserve_budget,
         )
         evaluations.append(evaluation)
         return result if evaluation.outcome == "authorizes" else None

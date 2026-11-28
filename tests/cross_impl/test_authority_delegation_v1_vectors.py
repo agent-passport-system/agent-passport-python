@@ -20,11 +20,15 @@ import pytest
 
 from agent_passport.v2.authority_delegation import (
     AuthorityDelegationError,
+    AuthorityVerifierConfig,
     InMemoryAuthorityBudgetLedger,
+    create_authority_chain_verifier,
     issue_authority_delegation,
     issue_sub_authority_delegation,
     parse_authority_delegation_json,
+    verify_authority_chain_for_budget,
     verify_authority_delegation_chain,
+    verify_authority_delegation_signature,
 )
 
 _PATH = pathlib.Path(__file__).parent / "authority-delegation-v1-vectors.json"
@@ -173,12 +177,22 @@ def test_issue_child(case):
 
 @pytest.mark.parametrize("case", _by_kind("budget"), ids=[c["id"] for c in _by_kind("budget")])
 def test_budget(case):
-    ledger = InMemoryAuthorityBudgetLedger()
+    keys = [entry["public_key_hex"] for entry in _VECTORS["keys"]]
+    records = [record for chain in case["chains"].values() for record in chain]
+    table = {record["verification_method"]: next(key for key in keys if verify_authority_delegation_signature(record, key)) for record in records}
+    now = lambda: "2026-07-18T22:30:00.000Z"
+    verifier = create_authority_chain_verifier(AuthorityVerifierConfig(
+        "budget-vectors", "test-active", now, lambda _issuer, method, _at: table.get(method),
+        lambda _root: True, lambda _record: "active",
+    ))
+    ledger = InMemoryAuthorityBudgetLedger(verifier, now=now)
     labels = case["record_labels"]
     for number, step in enumerate(case["steps"]):
         op = step["op"]
         if op == "reserve":
-            result = ledger.reserve(case["chains"][step["chain"]], step["action_ref"], step["unit"], step["amount"])
+            checked = verify_authority_chain_for_budget(case["chains"][step["chain"]], verifier)
+            assert checked.ok, checked.result
+            result = ledger.reserve(checked.chain, step["action_ref"], step["unit"], step["amount"])
         elif op == "mark_dispatched":
             result = ledger.mark_dispatched(step["action_ref"])
         elif op == "commit":

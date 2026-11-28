@@ -26,15 +26,15 @@ The contribution brief for this replay is:
   expected result and state. Each sequence starts with a fresh Python ledger.
 - Controls: replay the positive and negative cases unchanged, then require the
   same replay to reject a corrupted counter and a corrupted result code.
-- Failure stage: model `REFUSED` chains must return `CONFLICT` from Python's
-  existing structural reserve checks and leave the full ledger state unchanged.
-- Indeterminate checks and boundary: Python has no TypeScript 9.x verified-chain
-  reserve boundary. This replay does not assert that a verifier issues or refuses
-  an opaque chain, or that reserve rejects raw records as `AUTHORITY_UNVERIFIED`.
-  It supplies signed registry records directly to the current Python reserve API.
-  All other result codes, counters, reservation fields and map key checks match
-  the TypeScript replay. This is correspondence testing, not a refinement proof
-  or verification of authorization at reserve.
+- Failure stage: model `REFUSED` chains must fail `verify_authority_chain_for_budget`
+  without a handle. Passing their raw records to reserve must return
+  `AUTHORITY_UNVERIFIED` and preserve both complete internal maps.
+- Verification boundary: every other reserve step must obtain a handle from the
+  same verifier identity configured on the fresh ledger. Both clocks use the
+  TypeScript replay's fixed 22:30 timestamp. The previously excluded verifier
+  checks now apply. Result codes, counters, reservation fields and map key checks
+  match the TypeScript replay. This is correspondence testing, not a refinement
+  proof or independent validation.
 - Provenance: the TypeScript repository supplies the Lean generator, corpus and
   reference replay. This repository supplies the Python adapter and executes it
   locally. This is a reproduction by the same project, not independent validation.
