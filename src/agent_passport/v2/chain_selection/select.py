@@ -36,7 +36,10 @@ from ..authority_delegation.types import (
     AuthorityValidationResult,
     VerifiedAuthorityChain,
 )
-from ..authority_delegation.verify import verify_authority_chain_for_budget
+from ..authority_delegation.verify import (
+    consume_verified_authority_chain,
+    verify_authority_chain_for_budget,
+)
 from .types import (
     HELD_SET_CEILING,
     AuthorityBudgetReserver,
@@ -235,6 +238,17 @@ def _evaluate_held_chain(
             else undecided(code, result.state)
         )
     verified = checked.chain
+    # Current authority. Verification checks the validity window at its evaluation time,
+    # so a chain can expire before verification completes and still yield a handle that
+    # describes that historical result. Selection decides about using the chain now, so
+    # the handle must still be inside its window at the time verification completed.
+    # The reservation path checks this again at the ledger's own clock.
+    completed_at = verified.context.verified_at
+    current = consume_verified_authority_chain(
+        verified, verifier, now=lambda: completed_at
+    )
+    if not current.ok:
+        return undecided(current.code, result.state)
     records = cast(tuple[_ScopeRecord, ...], verified.records)
 
     # Scope. The leaf's grants are what the chain's own narrowing has already

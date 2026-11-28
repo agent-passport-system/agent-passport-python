@@ -853,7 +853,7 @@ def consume_verified_authority_chain(
         or (
             age is not None
             and (
-                type(age) not in (int, float)
+                (type(age) is not int and type(age) is not float)
                 or (type(age) is float and not math.isfinite(age))
                 or age < 0
                 or _timestamp_ms(at) - _timestamp_ms(context.verified_at) > age

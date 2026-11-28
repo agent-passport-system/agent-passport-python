@@ -542,6 +542,67 @@ def test_expiry_during_verification_cannot_reserve():
 
 
 @pytest.mark.parametrize("fallback", [False, True])
+def test_selection_without_spend_refuses_authority_that_expired_during_verification(
+    fallback,
+):
+    f = fixture()
+    child = f.signed_child(
+        lambda body: body["authority"]["time"].update(
+            not_after="2026-07-18T22:10:00.003Z"
+        )
+    )
+    ticks = iter(f"2026-07-18T22:10:00.{n:03d}Z" for n in range(6))
+    verifier = create_authority_chain_verifier(
+        dataclasses.replace(f.config, now=lambda: next(ticks))
+    )
+    shared = {
+        "held": [HeldChain("one", [f.root, child])],
+        "required_grants": ["commerce:checkout"],
+        "verifier": verifier,
+    }
+    result = (
+        select_with_fallback(**shared, preferred_chain_id="one", fallback=None)
+        if fallback
+        else select_chain_for_action(**shared)
+    )
+    assert not result.selected and result.code == "selection_undecided"
+    assert [e.code for e in result.evaluations] == ["AUTHORITY_STALE"]
+    assert result.evaluations[0].outcome == "undecided"
+
+
+@pytest.mark.parametrize("fallback", [False, True])
+def test_selection_without_spend_authorizes_a_chain_valid_at_completion(fallback):
+    f = fixture()
+    shared = {
+        "held": [HeldChain("one", f.records)],
+        "required_grants": ["commerce:checkout"],
+        "verifier": create_authority_chain_verifier(f.config),
+    }
+    result = (
+        select_with_fallback(**shared, preferred_chain_id="one", fallback=None)
+        if fallback
+        else select_chain_for_action(**shared)
+    )
+    assert result.selected
+    assert [e.code for e in result.evaluations] == ["scope_covered"]
+
+
+def test_maximum_age_type_check_never_runs_caller_equality():
+    f = fixture()
+
+    class Meta(type):
+        def __eq__(cls, other):
+            raise RuntimeError("caller equality ran")
+
+        __hash__ = type.__hash__
+
+    class Age(metaclass=Meta):
+        pass
+
+    refused(ledger(f, max_verification_age_ms=Age()), handle(f), "AUTHORITY_STALE")
+
+
+@pytest.mark.parametrize("fallback", [False, True])
 def test_selection_reserves_exact_handle_once_and_keeps_context_refusal_undecided(
     fallback,
 ):

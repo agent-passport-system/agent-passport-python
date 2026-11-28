@@ -94,6 +94,17 @@ remain `None` because the resolver supplies neither. These timestamps establish
 no revocation source freshness assurance. Verify current authority and revocation
 again before dispatch. `mark_dispatched` does not verify authority.
 
+A successful `verify_authority_chain_for_budget` result is historical. It says the
+chain was valid at `evaluated_at` and that every check passed by `verified_at`. A
+chain can expire between those two times, so a handle can describe authority that
+had already ended when verification completed. The ledger refuses such a handle with
+`AUTHORITY_STALE`. Chain selection without a spend requirement also checks the handle
+at `verified_at` and reports `AUTHORITY_STALE` as undecided instead of `scope_covered`.
+
+The ledger reads its consumer clock while holding its own lock. A `now` callback must
+return the time and nothing else. It must not call back into the same ledger, which
+would deadlock.
+
 Python privacy is conventional. Module registries and frozen objects enforce the
 supported API boundary, including copy and pickle refusal. Python cannot match
 JavaScript private fields or TypeScript's compile-time readonly guarantees against

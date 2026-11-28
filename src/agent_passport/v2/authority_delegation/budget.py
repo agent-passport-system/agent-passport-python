@@ -69,6 +69,11 @@ class InMemoryAuthorityBudgetLedger:
         now: Callable[[], str] | None = None,
         max_verification_age_ms: float | None = None,
     ) -> None:
+        """Bind the ledger to one verifier and an optional consumer clock.
+
+        The ledger calls ``now`` while holding its lock, so ``now`` must only return
+        the time. A clock that calls back into this ledger deadlocks.
+        """
         self.__verifier = verifier
         self.__clock_options = (now, max_verification_age_ms)
         self._lock = threading.Lock()
