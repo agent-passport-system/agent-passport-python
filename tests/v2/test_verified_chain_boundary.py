@@ -843,17 +843,25 @@ def test_public_view_changes_do_not_reach_consumption():
     assert not again.ok and again.code == "AUTHORITY_STALE"
 
 
-def test_reserver_result_properties_that_raise_leave_selection_undecided():
+@pytest.mark.parametrize("prop", ["code", "ok"])
+def test_reserver_result_getter_that_raises_leaves_selection_undecided(prop):
     f = fixture()
+    reads = []
 
     class Result:
         @property
         def code(self):
-            raise RuntimeError("code read")
+            reads.append("code")
+            if prop == "code":
+                raise RuntimeError("code read")
+            return "RESERVED"
 
         @property
         def ok(self):
-            raise RuntimeError("ok read")
+            reads.append("ok")
+            if prop == "ok":
+                raise RuntimeError("ok read")
+            return True
 
     class Reserver:
         def reserve(self, chain, ref, unit, amount):
@@ -866,8 +874,13 @@ def test_reserver_result_properties_that_raise_leave_selection_undecided():
         required_spend=RequiredSpendV1(UNIT, "25", REF),
         reserve_budget=Reserver(),
     )
-    assert not result.selected
-    assert [e.code for e in result.evaluations] == ["spend_ledger_unavailable"]
+    # The getter that raises was reached, so the guard around it is what is tested.
+    assert prop in reads
+    # Unavailable, not a refusal: the reserver may have changed its own state first.
+    assert not result.selected and result.code == "selection_undecided"
+    assert [(e.outcome, e.code) for e in result.evaluations] == [
+        ("undecided", "spend_ledger_unavailable")
+    ]
 
 
 def test_presentation_check_runs_no_caller_key_equality():

@@ -137,6 +137,7 @@ from .v2.authority_delegation import (
     VerifiedAuthorityRefusal,
     VerifiedRecords,
     FrozenJSON,
+    FrozenMapping,
     create_authority_chain_verifier,
     verify_authority_chain_for_budget,
     consume_verified_authority_chain,

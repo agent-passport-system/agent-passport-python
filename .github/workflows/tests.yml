@@ -64,3 +64,30 @@ jobs:
 
       - name: Run test suite
         run: python3 -m pytest -q
+
+  installed-wheel:
+    # Builds the wheel, installs it into a fresh environment and runs an outside
+    # consumer from outside the source tree, so the published package is tested
+    # the way users import it, not through the source checkout.
+    name: Installed wheel consumer
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.12"
+      - name: Build the wheel
+        run: |
+          python -m pip install --upgrade pip build
+          python -m build --wheel --outdir "$RUNNER_TEMP/dist"
+      - name: Install the wheel into a fresh environment and run the consumer
+        run: |
+          python -m venv "$RUNNER_TEMP/consumer"
+          "$RUNNER_TEMP/consumer/bin/python" -m pip install "$RUNNER_TEMP"/dist/*.whl
+          cp scripts/verify_installed_wheel.py "$RUNNER_TEMP/consumer.py"
+          version=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
+          cd "$RUNNER_TEMP" && "$RUNNER_TEMP/consumer/bin/python" -I consumer.py "$version"
+
