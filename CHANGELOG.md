@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Behavior change
+
+- `InMemoryAuthorityBudgetLedger.reserve`: under an `action_ref` whose reservation was cancelled, a request with a different unit, amount or set of bounded ancestors now returns `CONFLICT`, as draft-pidlisnyi-aps-04 section 4.4 requires. Earlier releases treated any request after cancellation as a fresh reservation. A request with the same footprint still reserves again, with every limit checked against the current counters. The ancestor set is compared without regard to order. A failed reserve leaves every counter and reservation unchanged.
+
 ## 4.3.0 (2026-10-14)
 
 Adds the Cycles budget-authority rail, offline path. This is a port of the behaviour of

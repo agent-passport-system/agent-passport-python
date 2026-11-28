@@ -978,6 +978,12 @@ class TestReserveRetriedAfterCancellation:
     """
 
     @staticmethod
+    def _ledger_snapshot(ledger):
+        # counter() cannot enumerate IDs or read reservations. Deep-copy both
+        # internal maps to compare every counter and every reservation record.
+        return copy.deepcopy((ledger._counters, ledger._reservations))
+
+    @staticmethod
     def _bounded_family():
         root_seed, root_pub = _keypair()
         subject_seed, _ = _keypair()
@@ -1019,17 +1025,16 @@ class TestReserveRetriedAfterCancellation:
             assert ledger.commit(action_ref).code == "COMMITTED"
         if state == "cancelled":
             assert ledger.cancel(action_ref).code == "CANCELLED"
-        before = [ledger.counter(item["delegation_id"]) for item in (parent, left, right)]
-
         for chain, changed_unit, amount in [
             ([parent, left], unit, "26"),
             ([parent, left], "iso4217:EUR:minor", "25"),
             ([parent, right], unit, "25"),
             ([parent], unit, "25"),
         ]:
+            before = self._ledger_snapshot(ledger)
             result = ledger.reserve(chain, action_ref, changed_unit, amount)
             assert (result.ok, result.code, result.state) == (False, "CONFLICT", state)
-            assert [ledger.counter(item["delegation_id"]) for item in (parent, left, right)] == before
+            assert self._ledger_snapshot(ledger) == before
 
         retry = ledger.reserve([parent, left], action_ref, unit, "25")
         assert (retry.ok, retry.code, retry.state) == (
@@ -1041,6 +1046,22 @@ class TestReserveRetriedAfterCancellation:
             "committed": "25" if state == "committed" else "0",
         }
         assert ledger.counter(left["delegation_id"]) == ledger.counter(parent["delegation_id"])
+
+    def test_cancelled_reservation_refuses_reordered_records_before_ancestor_set_comparison(self):
+        parent, leaf, _ = self._bounded_family()
+        ledger = InMemoryAuthorityBudgetLedger()
+        action_ref = "a" * 64
+        unit = "iso4217:USD:minor"
+        assert ledger.reserve([parent, leaf], action_ref, unit, "25").code == "RESERVED"
+        assert ledger.cancel(action_ref).code == "CANCELLED"
+
+        # A reordered list of the same records is not a valid root-to-leaf chain.
+        # reserve rejects its linkage before the footprint check. Order-insensitive
+        # comparison matters only for implementations that pass ancestor sets directly.
+        before = self._ledger_snapshot(ledger)
+        result = ledger.reserve([leaf, parent], action_ref, unit, "25")
+        assert (result.ok, result.code, result.state) == (False, "CONFLICT", None)
+        assert self._ledger_snapshot(ledger) == before
 
     @pytest.mark.parametrize("competing_state", ["reserved", "committed"])
     def test_cancelled_retry_rechecks_limits_and_preserves_footprint_on_failure(self, competing_state):
@@ -1054,15 +1075,18 @@ class TestReserveRetriedAfterCancellation:
         assert ledger.reserve([parent], other, unit, "50").code == "RESERVED"
         if competing_state == "committed":
             assert ledger.commit(other).code == "COMMITTED"
-        before = ledger.counter(parent["delegation_id"])
+        before = self._ledger_snapshot(ledger)
 
         retry = ledger.reserve([parent, leaf], action_ref, unit, "60")
         assert (retry.ok, retry.code, retry.state) == (False, "CUMULATIVE_EXCEEDED", None)
-        assert ledger.counter(parent["delegation_id"]) == before
+        assert self._ledger_snapshot(ledger) == before
+        assert ledger._reservations[action_ref].state == "cancelled"
         assert ledger.counter(leaf["delegation_id"]) == {"reserved": "0", "committed": "0"}
 
+        before_conflict = self._ledger_snapshot(ledger)
         changed = ledger.reserve([parent, leaf], action_ref, unit, "40")
         assert (changed.ok, changed.code, changed.state) == (False, "CONFLICT", "cancelled")
+        assert self._ledger_snapshot(ledger) == before_conflict
         if competing_state == "reserved":
             assert ledger.cancel(other).code == "CANCELLED"
             retry = ledger.reserve([parent, leaf], action_ref, unit, "60")
@@ -1093,9 +1117,11 @@ class TestReserveRetriedAfterCancellation:
         assert retry.code == "RESERVED"
         assert ledger.counter(leaf["delegation_id"])["reserved"] == "60"
 
+        before = self._ledger_snapshot(ledger)
         blocked = ledger.reserve([leaf], second, "iso4217:USD:minor", "60")
         assert blocked.ok is False
         assert blocked.code == "CUMULATIVE_EXCEEDED"
+        assert self._ledger_snapshot(ledger) == before
 
         assert ledger.commit(first).ok is True
         assert ledger.counter(leaf["delegation_id"])["committed"] == "60"

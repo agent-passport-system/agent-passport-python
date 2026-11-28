@@ -97,7 +97,11 @@ class InMemoryAuthorityBudgetLedger:
             # limit check and the all-ancestors update below.
             prior = self._reservations.get(action_ref)
             if prior is not None:
-                identical = prior.unit == unit and prior.amount == amount and prior.delegation_ids == ids
+                # The footprint contains a set. Sorted copies preserve chain order.
+                identical = (
+                    prior.unit == unit and prior.amount == amount
+                    and sorted(prior.delegation_ids) == sorted(ids)
+                )
                 if not identical:
                     return BudgetOperationResult(ok=False, code="CONFLICT", state=prior.state)
                 if prior.state != "cancelled":
