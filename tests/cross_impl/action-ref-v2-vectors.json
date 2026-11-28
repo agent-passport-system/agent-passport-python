@@ -3,12 +3,12 @@
   "draft": "draft-pidlisnyi-aps-03 section 4.1 (published text lines 751-832)",
   "generated_from": {
     "repository": "aeoess/agent-passport-system",
-    "commit": "6b4452486c876d534e21720d9a86a904c90d206e",
+    "commit": "c25c5154962c11122b8c4c8b8d3893a187cef4ec",
     "module": "src/v2/action-reference/v2.ts",
     "generator": "tests/cross_impl/gen_action_ref_v2_vectors.mts"
   },
   "expected_provenance_values": {
-    "draft-derived": "The expected result (accept or reject, the failure code, and any digest the case carries) is fixed by the section 4.1 text alone, or by the RFC 3339 or RFC 7493 provisions it incorporates, independent of what the TypeScript SDK's own validation decides: every reject case whose failure code the draft text fixes on its own, whether or not its provenance_note explains the rule; every payload_ref digest, a single canonicalization step over an arbitrary I-JSON payload with no validation branches to review; and every accepted object digest computed straight from the section 4.1 formula with canonicalizeJCS, rather than trusted from computeActionRefV2's own accept/reject decision, which is the leap-second and noncharacter-accept cases and is why their provenance_note says so.",
+    "draft-derived": "The expected result (accept or reject, the failure code, and any digest the case carries) is fixed by the section 4.1 text alone, or by the RFC 3339 or RFC 7493 provisions it incorporates, independent of what the TypeScript SDK's own validation decides: every reject case whose failure code the draft text fixes on its own, whether or not its provenance_note explains the rule; every payload_ref digest, a single canonicalization step over an arbitrary I-JSON payload with no validation branches to review; and every accepted object digest computed straight from the section 4.1 formula with canonicalizeJCS, rather than trusted from computeActionRefV2's own accept/reject decision, which is the noncharacter-accept cases and is why their provenance_note says so.",
     "ts-conformant-regression": "The expected result rests on the corrected TypeScript SDK's own decision for a construction the draft text does not by itself fix, once that construction was reviewed against the draft and found to follow it: every accepted object, json and create digest taken directly from computeActionRefV2, computeActionRefV2FromJson or createActionReferenceInputV2's own validate-and-canonicalize pipeline (including the create cases' NFC normalization and UTF-8 ordering rule); the SDK's own integer-magnitude policy for a payload number the draft's I-JSON reference does not itself bound (RFC 7493 section 2.2 states it only as interoperability advice); and a provenance_note case where the draft leaves the exact failure class open and this file pins whichever class the reviewed SDK actually reports.",
     "ruling-derived": "The draft names the case but does not fix its outcome, and the expected outcome comes from a ruling recorded by the principal for this programme. Line 799 says all string fields MUST be non-empty \"except that a profile MAY permit an empty scope_required array\", which leaves open whether the generic computation may permit it itself. The ruling is that it may not: an empty scope_required is refused unless the caller supplies profile context that permits it. These are the cases a later revision would have to state in normative text for the expectation to become draft-derived."
   },
@@ -60,7 +60,7 @@
     },
     {
       "code": "bad_timestamp",
-      "meaning": "issued_at not exactly YYYY-MM-DDTHH:MM:SS.sssZ, or not a valid calendar instant; second 60 is valid only at 23:59 on the last day of its month (RFC 3339 section 5.7 and Appendix D), every other second-60 value is invalid",
+      "meaning": "issued_at not exactly YYYY-MM-DDTHH:MM:SS.sssZ, or not a valid calendar instant with seconds 00 through 59, so second 60 is invalid wherever it appears (draft-pidlisnyi-aps-04 section 4.3)",
       "draft_lines": "796-797, 815"
     },
     {
@@ -1658,90 +1658,6 @@
       "draft_lines": "757"
     },
     {
-      "id": "AR-P17",
-      "entry": "object",
-      "input": {
-        "profile": "aps-action-ref-v2",
-        "agent_id": "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK",
-        "action_type": "commerce_preflight",
-        "target": "https://api.example/payments",
-        "payload_ref": "9e1d86673f6f2401f5504fdac162c3a429dc2b539f9fa2e0d22a588fb3ffabdf",
-        "scope_required": [
-          "commerce:read",
-          "commerce:write"
-        ],
-        "issued_at": "2016-12-31T23:59:60.000Z",
-        "nonce": "00112233445566778899aabbccddeeff"
-      },
-      "expected": {
-        "result": "accept",
-        "action_ref": "970594ab1ede3ececd07231e045f2764fc1b5cefad1017df556f98d41ab5a5eb"
-      },
-      "expected_provenance": "draft-derived",
-      "draft_lines": "807-808",
-      "provenance_note": "RFC 3339 section 5.7 and Appendix D admit second 60 only as 23:59:60 on the last day of a month, in UTC (\"Z\"); this issued_at meets that rule, so it is valid. The expected digest is computed from the section 4.1 formula (APS-ACTION-REF-V2, one zero byte, JCS of the input object) with canonicalizeJCS, not taken from computeActionRefV2.",
-      "ts_behaviour": {
-        "behaviour": "accepts",
-        "action_ref": "970594ab1ede3ececd07231e045f2764fc1b5cefad1017df556f98d41ab5a5eb"
-      }
-    },
-    {
-      "id": "AR-P19",
-      "entry": "object",
-      "input": {
-        "profile": "aps-action-ref-v2",
-        "agent_id": "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK",
-        "action_type": "commerce_preflight",
-        "target": "https://api.example/payments",
-        "payload_ref": "9e1d86673f6f2401f5504fdac162c3a429dc2b539f9fa2e0d22a588fb3ffabdf",
-        "scope_required": [
-          "commerce:read",
-          "commerce:write"
-        ],
-        "issued_at": "2026-06-30T23:59:60.000Z",
-        "nonce": "00112233445566778899aabbccddeeff"
-      },
-      "expected": {
-        "result": "accept",
-        "action_ref": "fd44b4ee89020be294f8faa64968566d7a5589e8392e5a23f2bafc24c9fef1d1"
-      },
-      "expected_provenance": "draft-derived",
-      "draft_lines": "796-797",
-      "provenance_note": "RFC 3339 section 5.7 and Appendix D admit second 60 only as 23:59:60 on the last day of a month, in UTC (\"Z\"); this issued_at meets that rule, so it is valid. The expected digest is computed from the section 4.1 formula (APS-ACTION-REF-V2, one zero byte, JCS of the input object) with canonicalizeJCS, not taken from computeActionRefV2.",
-      "ts_behaviour": {
-        "behaviour": "accepts",
-        "action_ref": "fd44b4ee89020be294f8faa64968566d7a5589e8392e5a23f2bafc24c9fef1d1"
-      }
-    },
-    {
-      "id": "AR-P20",
-      "entry": "object",
-      "input": {
-        "profile": "aps-action-ref-v2",
-        "agent_id": "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK",
-        "action_type": "commerce_preflight",
-        "target": "https://api.example/payments",
-        "payload_ref": "9e1d86673f6f2401f5504fdac162c3a429dc2b539f9fa2e0d22a588fb3ffabdf",
-        "scope_required": [
-          "commerce:read",
-          "commerce:write"
-        ],
-        "issued_at": "2028-02-29T23:59:60.000Z",
-        "nonce": "00112233445566778899aabbccddeeff"
-      },
-      "expected": {
-        "result": "accept",
-        "action_ref": "ef4dc5abffef56e46dc797c5ee6b2a4c920cb2e44ae3108d96f1d29e35072bc2"
-      },
-      "expected_provenance": "draft-derived",
-      "draft_lines": "796-797",
-      "provenance_note": "RFC 3339 section 5.7 and Appendix D admit second 60 only as 23:59:60 on the last day of a month, in UTC (\"Z\"); this issued_at meets that rule, so it is valid. The expected digest is computed from the section 4.1 formula (APS-ACTION-REF-V2, one zero byte, JCS of the input object) with canonicalizeJCS, not taken from computeActionRefV2.",
-      "ts_behaviour": {
-        "behaviour": "accepts",
-        "action_ref": "ef4dc5abffef56e46dc797c5ee6b2a4c920cb2e44ae3108d96f1d29e35072bc2"
-      }
-    },
-    {
       "id": "AR-N38",
       "entry": "object",
       "input": {
@@ -1760,11 +1676,11 @@
       "expected": {
         "result": "reject",
         "failure": "bad_timestamp",
-        "ts_error_message": "issued_at: invalid calendar timestamp"
+        "ts_error_message": "issued_at: expected canonical UTC milliseconds"
       },
       "expected_provenance": "draft-derived",
       "draft_lines": "796-797",
-      "provenance_note": "This case was AR-P18, an accepted leap-second case, before RFC 3339 section 5.7 was applied here: RFC 3339 section 5.7 and Appendix D admit second 60 only as 23:59:60 on the last day of a month, and 12:00:60 is neither hour 23 nor minute 59, so it is now a rejection."
+      "provenance_note": "This case was AR-P18, an accepted leap-second case, before second 60 was restricted. draft-pidlisnyi-aps-04 section 4.3 rejects the timestamp second value 60 wherever it appears, including 23:59:60 at month end."
     },
     {
       "id": "AR-N39",
@@ -1785,11 +1701,11 @@
       "expected": {
         "result": "reject",
         "failure": "bad_timestamp",
-        "ts_error_message": "issued_at: invalid calendar timestamp"
+        "ts_error_message": "issued_at: expected canonical UTC milliseconds"
       },
       "expected_provenance": "draft-derived",
       "draft_lines": "796-797",
-      "provenance_note": "RFC 3339 section 5.7 and Appendix D admit second 60 only as 23:59:60 on the last day of a month; June 2026 has 30 days, so the 29th is not the last day of that month."
+      "provenance_note": "draft-pidlisnyi-aps-04 section 4.3 rejects the timestamp second value 60 wherever it appears, including 23:59:60 at month end."
     },
     {
       "id": "AR-N40",
@@ -1810,11 +1726,86 @@
       "expected": {
         "result": "reject",
         "failure": "bad_timestamp",
-        "ts_error_message": "issued_at: invalid calendar timestamp"
+        "ts_error_message": "issued_at: expected canonical UTC milliseconds"
       },
       "expected_provenance": "draft-derived",
       "draft_lines": "796-797",
-      "provenance_note": "RFC 3339 section 5.7 and Appendix D admit second 60 only as 23:59:60 on the last day of a month; minute 58 is not minute 59."
+      "provenance_note": "draft-pidlisnyi-aps-04 section 4.3 rejects the timestamp second value 60 wherever it appears, including 23:59:60 at month end."
+    },
+    {
+      "id": "AR-N45",
+      "entry": "object",
+      "input": {
+        "profile": "aps-action-ref-v2",
+        "agent_id": "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK",
+        "action_type": "commerce_preflight",
+        "target": "https://api.example/payments",
+        "payload_ref": "9e1d86673f6f2401f5504fdac162c3a429dc2b539f9fa2e0d22a588fb3ffabdf",
+        "scope_required": [
+          "commerce:read",
+          "commerce:write"
+        ],
+        "issued_at": "2016-12-31T23:59:60.000Z",
+        "nonce": "00112233445566778899aabbccddeeff"
+      },
+      "expected": {
+        "result": "reject",
+        "failure": "bad_timestamp",
+        "ts_error_message": "issued_at: expected canonical UTC milliseconds"
+      },
+      "expected_provenance": "draft-derived",
+      "draft_lines": "796-797",
+      "provenance_note": "Formerly AR-P17, an accept case with action_ref 970594ab1ede3ececd07231e045f2764fc1b5cefad1017df556f98d41ab5a5eb. Releases up to 4.3.0 (Python) and 8.2.0 (TypeScript) accepted this issued_at. draft-pidlisnyi-aps-04 section 4.3 rejects the timestamp second value 60 wherever it appears, including 23:59:60 at month end."
+    },
+    {
+      "id": "AR-N46",
+      "entry": "object",
+      "input": {
+        "profile": "aps-action-ref-v2",
+        "agent_id": "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK",
+        "action_type": "commerce_preflight",
+        "target": "https://api.example/payments",
+        "payload_ref": "9e1d86673f6f2401f5504fdac162c3a429dc2b539f9fa2e0d22a588fb3ffabdf",
+        "scope_required": [
+          "commerce:read",
+          "commerce:write"
+        ],
+        "issued_at": "2026-06-30T23:59:60.000Z",
+        "nonce": "00112233445566778899aabbccddeeff"
+      },
+      "expected": {
+        "result": "reject",
+        "failure": "bad_timestamp",
+        "ts_error_message": "issued_at: expected canonical UTC milliseconds"
+      },
+      "expected_provenance": "draft-derived",
+      "draft_lines": "796-797",
+      "provenance_note": "Formerly AR-P19, an accept case with action_ref fd44b4ee89020be294f8faa64968566d7a5589e8392e5a23f2bafc24c9fef1d1. Releases up to 4.3.0 (Python) and 8.2.0 (TypeScript) accepted this issued_at. draft-pidlisnyi-aps-04 section 4.3 rejects the timestamp second value 60 wherever it appears, including 23:59:60 at month end."
+    },
+    {
+      "id": "AR-N47",
+      "entry": "object",
+      "input": {
+        "profile": "aps-action-ref-v2",
+        "agent_id": "did:key:z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK",
+        "action_type": "commerce_preflight",
+        "target": "https://api.example/payments",
+        "payload_ref": "9e1d86673f6f2401f5504fdac162c3a429dc2b539f9fa2e0d22a588fb3ffabdf",
+        "scope_required": [
+          "commerce:read",
+          "commerce:write"
+        ],
+        "issued_at": "2028-02-29T23:59:60.000Z",
+        "nonce": "00112233445566778899aabbccddeeff"
+      },
+      "expected": {
+        "result": "reject",
+        "failure": "bad_timestamp",
+        "ts_error_message": "issued_at: expected canonical UTC milliseconds"
+      },
+      "expected_provenance": "draft-derived",
+      "draft_lines": "796-797",
+      "provenance_note": "Formerly AR-P20, an accept case with action_ref ef4dc5abffef56e46dc797c5ee6b2a4c920cb2e44ae3108d96f1d29e35072bc2. Releases up to 4.3.0 (Python) and 8.2.0 (TypeScript) accepted this issued_at. draft-pidlisnyi-aps-04 section 4.3 rejects the timestamp second value 60 wherever it appears, including 23:59:60 at month end."
     },
     {
       "id": "AR-P21",

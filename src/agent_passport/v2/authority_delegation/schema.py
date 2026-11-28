@@ -51,15 +51,13 @@ _DECIMAL = re.compile(r"^(0|[1-9][0-9]*)$")
 _MAX_QUANTITY = 9223372036854775807
 
 # RFC 3339 exact UTC-millisecond form. Group 1 = year, 2 = month, 3 = day,
-# 4 = hour, 5 = minute, 6 = second. A second of 60 is valid only at 23:59 on
-# the last day of its month, in the proleptic Gregorian calendar: RFC 3339
-# section 5.7 admits time-second 60 only for a leap second, and Appendix D
-# writes one as "YYYY-MM-DDT23:59:60Z". That restriction is checked below
-# with integer arithmetic on these captured digits, never datetime; every
-# other second stays 00 through 59, already bounded by this pattern.
+# 4 = hour, 5 = minute, 6 = second. Seconds 00 through 59 only:
+# draft-pidlisnyi-aps-04 section 4.3 rejects the second value 60 wherever it
+# appears and consults no leap-second table. The day is checked below with
+# integer arithmetic on the captured digits, never datetime.
 _CANONICAL_TIMESTAMP = re.compile(
     r"^([0-9]{4})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T"
-    r"([01][0-9]|2[0-3]):([0-5][0-9]):([0-5][0-9]|60)\.[0-9]{3}Z$"
+    r"([01][0-9]|2[0-3]):([0-5][0-9]):([0-5][0-9])\.[0-9]{3}Z$"
 )
 _DAYS_IN_MONTH = (31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
 
@@ -359,13 +357,9 @@ def _utf8_len(value: str) -> int:
 
 
 def is_canonical_timestamp(value) -> bool:
-    """RFC 3339 canonical UTC milliseconds, with second 60 valid only at
-    23:59 on the last day of a month (RFC 3339 section 5.7; Appendix D).
-
-    A second of 60 is valid only when the hour is 23, the minute is 59, and
-    the day is the last day of its month in the proleptic Gregorian
-    calendar (RFC 3339 section 5.7; Appendix D's "YYYY-MM-DDT23:59:60Z").
-    Every other second-60 timestamp is invalid. Checked with integer
+    """RFC 3339 canonical UTC milliseconds with a real calendar day and
+    seconds 00 through 59 (draft-pidlisnyi-aps-04 section 4.3). Releases up
+    to 4.3.0 accepted 23:59:60 at month end. Checked with integer
     arithmetic on the captured digits, never datetime.
     """
     if type(value) is not str:
@@ -376,14 +370,9 @@ def is_canonical_timestamp(value) -> bool:
     year = int(match.group(1))
     month = int(match.group(2))
     day = int(match.group(3))
-    hour = match.group(4)
-    minute = match.group(5)
-    second = match.group(6)
     max_day = 29 if (month == 2 and _is_leap_year(year)) else _DAYS_IN_MONTH[month - 1]
     if day > max_day:
         return False
-    if second == "60":
-        return hour == "23" and minute == "59" and day == max_day
     return True
 
 
@@ -392,11 +381,9 @@ def compare_canonical_timestamps(a: str, b: str) -> int:
 
     RFC 3339 section 5.1: timestamps in the same format (all UTC "Z", same
     number of fractional digits) sort as strings into time order, so this
-    compares the strings directly rather than parsing them into a datetime
-    (which has no representation for a leap-second ":60" value: a second of
-    60 is valid only at 23:59 on the last day of a month, RFC 3339 section
-    5.7 and Appendix D). Defined only for values that have already passed
-    is_canonical_timestamp.
+    compares the strings directly rather than parsing them into a datetime.
+    Defined only for values that have already passed is_canonical_timestamp,
+    which refuses second 60 (draft-pidlisnyi-aps-04 section 4.3).
     """
     if a < b:
         return -1

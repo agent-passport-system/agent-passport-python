@@ -120,8 +120,8 @@ const FAILURE_CODES = [
     code: 'bad_timestamp',
     meaning:
       'timestamp not exactly YYYY-MM-DDTHH:MM:SS.sssZ, or not a valid RFC 3339 date and time (month 01-12, ' +
-      'day existing in the month, hour 00-23, minute 00-59, second 00-59, or 60 only as 23:59:60 on the ' +
-      'last day of its month per RFC 3339 section 5.7 and Appendix D)',
+      'day existing in the month, hour 00-23, minute 00-59, second 00-59). draft-pidlisnyi-aps-04 section 5.2 ' +
+      'gives the timestamp seconds 00 through 59, so second 60 is rejected wherever it appears',
     draft_lines: '866-871',
   },
   {
@@ -229,9 +229,9 @@ const NO_NORMALIZATION_NOTE =
   'EX-P05 uses scope "café:read" with the é decomposed (e + combining acute accent, U+0301); EX-P06 ' +
   'uses the same scope with the é precomposed (U+00E9). Their digests must differ from each other, because ' +
   'the external form applies no Unicode normalization (draft lines 873-876).'
-const LEAP_SECOND_NOTE =
-  'RFC 3339 section 5.7 and Appendix D admit second 60 only as 23:59:60 on the last day of a month; this ' +
-  'timestamp meets that rule, so it is valid. The TypeScript SDK at the pinned commit gives this digest.'
+const SECOND_60_RULE =
+  'draft-pidlisnyi-aps-04 section 5.2 gives the external action-ref timestamp seconds 00 through 59, and ' +
+  'section 4.3 rejects the second value 60 wherever it appears, including 23:59:60 at month end.'
 
 const acceptCases: AcceptCase[] = [
   {
@@ -258,8 +258,6 @@ const acceptCases: AcceptCase[] = [
   { id: 'EX-P07', input: base({ agent_id: 'did:example:\u{1F600}', action_type: 'quote" backslash\\ ctrl\u0007' }) },
   { id: 'EX-P08', input: base({ timestamp: '2028-02-29T23:59:59.999Z' }) },
   { id: 'EX-P09', input: base({ timestamp: '0000-01-01T00:00:00.000Z' }) },
-  { id: 'EX-P10', input: base({ timestamp: '2016-12-31T23:59:60.000Z' }), provenance: 'draft-derived', provenance_note: LEAP_SECOND_NOTE },
-  { id: 'EX-P12', input: base({ timestamp: '2026-06-30T23:59:60.000Z' }), provenance: 'draft-derived', provenance_note: LEAP_SECOND_NOTE },
 ]
 
 const digestById = new Map<string, string>()
@@ -297,7 +295,7 @@ if (digestP05 === digestP06) {
 }
 
 // -------------------------------------------------------------------------
-// Reject cases (EX-N01..EX-N12)
+// Reject cases (EX-N01..EX-N18)
 // -------------------------------------------------------------------------
 
 interface RejectCase {
@@ -332,25 +330,39 @@ const rejectCases: RejectCase[] = [
     input: base({ timestamp: '2026-04-08T12:00:60.000Z' }),
     failure: 'bad_timestamp',
     provenance_note:
-      'This case was EX-P11, an accepted leap-second case, before RFC 3339 section 5.7 was applied here: ' +
-      'RFC 3339 section 5.7 and Appendix D admit second 60 only as 23:59:60 on the last day of a month, and ' +
-      '12:00:60 is neither hour 23 nor minute 59, so it is now a rejection.',
+      'This case was EX-P11, an accepted leap-second case, before second 60 was restricted. ' + SECOND_60_RULE,
   },
   {
     id: 'EX-N15',
     input: base({ timestamp: '2026-06-29T23:59:60.000Z' }),
     failure: 'bad_timestamp',
     provenance_note:
-      'RFC 3339 section 5.7 and Appendix D admit second 60 only as 23:59:60 on the last day of a month; ' +
-      'June 2026 has 30 days, so the 29th is not the last day of that month.',
+      SECOND_60_RULE,
   },
   {
     id: 'EX-N16',
     input: base({ timestamp: '2016-12-31T23:58:60.000Z' }),
     failure: 'bad_timestamp',
     provenance_note:
-      'RFC 3339 section 5.7 and Appendix D admit second 60 only as 23:59:60 on the last day of a month; ' +
-      'minute 58 is not minute 59.',
+      SECOND_60_RULE,
+  },
+  {
+    id: 'EX-N17',
+    input: base({ timestamp: '2016-12-31T23:59:60.000Z' }),
+    failure: 'bad_timestamp',
+    provenance_note:
+      'Formerly EX-P10, an accept case with external_action_ref ' +
+      '9987eae85a2037cd2b8cd300d357f33a633e47fb735af5fb6cc742ff41ec69ac. Releases up to 4.3.0 (Python) and ' +
+      '8.2.0 (TypeScript) accepted this timestamp. ' + SECOND_60_RULE,
+  },
+  {
+    id: 'EX-N18',
+    input: base({ timestamp: '2026-06-30T23:59:60.000Z' }),
+    failure: 'bad_timestamp',
+    provenance_note:
+      'Formerly EX-P12, an accept case with external_action_ref ' +
+      'f13a45064eba462ee57d5772461fbb5edace09787aa36b5443805454959f4354. Releases up to 4.3.0 (Python) and ' +
+      '8.2.0 (TypeScript) accepted this timestamp. ' + SECOND_60_RULE,
   },
 ]
 

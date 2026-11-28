@@ -515,48 +515,21 @@ def test_2000_02_29_is_accepted_leap_year_divisible_by_400():
     validate_action_reference_input_v2(doc)  # does not raise
 
 
-# -- second 60 valid only at 23:59 on the last day of a month --------------
-# (RFC 3339 section 5.7; Appendix D's "YYYY-MM-DDT23:59:60Z")
-
-
-def test_second_60_at_2359_on_the_last_day_of_the_year_is_accepted():
-    # 2016-12-31T23:59:60Z is an actual leap second, 23:59:60 on the last
-    # day of a month.
-    doc = _base()
-    doc["issued_at"] = "2016-12-31T23:59:60.000Z"
-    ref = compute_action_ref_v2(doc)
-    assert re.fullmatch(r"[0-9a-f]{64}", ref)
-
-
-def test_second_60_at_an_arbitrary_time_is_now_rejected():
-    # Formerly accepted lexically; now rejected because 12:00 on April 8 is
-    # not 23:59 on the last day of a month.
-    doc = _base()
-    doc["issued_at"] = "2026-04-08T12:00:60.000Z"
-    with pytest.raises(ActionReferenceError) as exc_info:
-        compute_action_ref_v2(doc)
-    assert exc_info.value.code == "bad_timestamp"
+# -- second 60 rejected wherever it appears ---------------------------------
+# (draft-pidlisnyi-aps-04 section 4.3)
 
 
 @pytest.mark.parametrize(
     "issued_at",
     [
+        # Month-end 23:59:60 values. Releases up to 4.3.0 accepted these.
+        "2016-12-31T23:59:60.000Z",
         "2026-06-30T23:59:60.000Z",
         "2028-02-29T23:59:60.999Z",
         "2027-02-28T23:59:60.000Z",
         "0000-02-29T23:59:60.000Z",
-    ],
-)
-def test_second_60_at_2359_on_the_last_day_of_the_month_is_accepted(issued_at):
-    doc = _base()
-    doc["issued_at"] = issued_at
-    ref = compute_action_ref_v2(doc)
-    assert re.fullmatch(r"[0-9a-f]{64}", ref)
-
-
-@pytest.mark.parametrize(
-    "issued_at",
-    [
+        # Second 60 anywhere else, rejected before as well.
+        "2026-04-08T12:00:60.000Z",
         "2026-06-29T23:59:60.000Z",  # not the last day of the month
         "2016-12-31T23:58:60.000Z",  # minute 58, not 59
         "2016-12-31T22:59:60.000Z",  # hour 22, not 23
@@ -564,12 +537,27 @@ def test_second_60_at_2359_on_the_last_day_of_the_month_is_accepted(issued_at):
         "2027-02-29T23:59:60.000Z",  # no such day
     ],
 )
-def test_second_60_outside_2359_on_the_last_day_of_the_month_is_rejected(issued_at):
+def test_second_60_is_rejected_wherever_it_appears(issued_at):
     doc = _base()
     doc["issued_at"] = issued_at
     with pytest.raises(ActionReferenceError) as exc_info:
         compute_action_ref_v2(doc)
     assert exc_info.value.code == "bad_timestamp"
+
+
+@pytest.mark.parametrize(
+    "issued_at",
+    [
+        "2016-12-31T23:59:59.000Z",
+        "2026-06-30T23:59:59.999Z",
+        "2028-02-29T23:59:59.999Z",
+    ],
+)
+def test_second_59_at_2359_on_the_last_day_of_the_month_is_accepted(issued_at):
+    doc = _base()
+    doc["issued_at"] = issued_at
+    ref = compute_action_ref_v2(doc)
+    assert re.fullmatch(r"[0-9a-f]{64}", ref)
 
 
 def test_second_61_is_still_rejected():

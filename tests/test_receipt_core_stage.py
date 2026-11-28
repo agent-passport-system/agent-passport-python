@@ -441,14 +441,19 @@ def test_bare_hex_delegation_ref_is_refused():
         build_receipt(action_intent_fields(delegation_ref=hx("b")))
 
 
-def test_leap_second_issued_at_at_month_end_is_accepted():
-    receipt = build_receipt(action_intent_fields(issued_at="2026-06-30T23:59:60.000Z"))
+def test_second_59_issued_at_at_month_end_is_accepted():
+    receipt = build_receipt(action_intent_fields(issued_at="2026-06-30T23:59:59.999Z"))
     result = validate_receipt_stage_v1(receipt)
     assert result["status"] == "valid"
 
 
-@pytest.mark.parametrize("issued_at", ["2026-06-29T23:59:60.000Z", "2026-06-30T22:59:60.000Z"])
-def test_leap_second_issued_at_elsewhere_is_refused(issued_at):
+# draft-pidlisnyi-aps-04 section 4.3 rejects second 60 wherever it appears.
+# Releases up to 4.3.0 accepted the month-end 23:59:60 value.
+@pytest.mark.parametrize(
+    "issued_at",
+    ["2026-06-30T23:59:60.000Z", "2016-12-31T23:59:60.000Z", "2026-06-29T23:59:60.000Z", "2026-06-30T22:59:60.000Z"],
+)
+def test_second_60_issued_at_is_refused(issued_at):
     with pytest.raises(ValueError, match="issued_at"):
         build_receipt(action_intent_fields(issued_at=issued_at))
 
