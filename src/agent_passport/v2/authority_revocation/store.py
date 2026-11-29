@@ -6,6 +6,8 @@ Python port of the TypeScript SDK's src/v2/authority-revocation/store.ts.
 
 from __future__ import annotations
 
+import copy
+
 from .types import AuthorityRevocationInsertion
 
 
@@ -32,6 +34,12 @@ class InMemoryAuthorityRevocationStore:
       in what the store reports, not in the bytes the caller minted: two calls
       with different nonces mint two different valid records, and the store
       keeps the first.
+    - The store owns what it accepts. insert_verified_revocation() keeps a deep
+      copy of the record, never the caller's dict, and get() and the insertion
+      result hand out fresh deep copies. Accepted evidence cannot be changed
+      through a reference the caller passed in or received back. This fixes the
+      stored bytes, not the verdict: the resolver still verifies on every read,
+      so a key resolver that changes can still change the answer.
     - insert_verified_revocation() brings its target into the tracked view.
       Recording a revocation for a delegation is a statement that this store has
       an opinion about that delegation.
@@ -65,25 +73,27 @@ class InMemoryAuthorityRevocationStore:
         return delegation_id in self._tracked
 
     def get(self, delegation_id: str) -> dict | None:
-        return self._records.get(delegation_id)
+        record = self._records.get(delegation_id)
+        return None if record is None else copy.deepcopy(record)
 
     def insert_verified_revocation(self, revocation: dict) -> AuthorityRevocationInsertion:
         """See AuthorityRevocationStore.insert_verified_revocation for the
         contract, including that ``revocation`` must already have been verified
         against its target delegation by record_authority_revocation().
 
-        The read of the existing record and the write are one statement sequence
-        with no await and no callback between them, and CPython evaluates them
-        under the GIL without a bytecode boundary another thread can use to
-        interleave a second insert for the same key, so no second caller can
-        observe ``inserted`` True for a delegation whose slot is already taken.
+        The record is copied first, before the slot is examined. The check for an
+        existing record and the write are then one dict.setdefault() call on a
+        str key, which CPython performs as a single operation under the GIL, so
+        no second caller can observe ``inserted`` True for a delegation whose
+        slot is already taken.
         That is a property of this runtime and this container, not a pattern a
         durable store may copy; see the protocol docstring for what a durable
         implementation owes instead.
         """
-        existing = self._records.get(revocation["delegation_id"])
-        if existing is not None:
-            return AuthorityRevocationInsertion(inserted=False, stored=existing)
-        self._records[revocation["delegation_id"]] = revocation
-        self._tracked.add(revocation["delegation_id"])
-        return AuthorityRevocationInsertion(inserted=True, stored=revocation)
+        owned = copy.deepcopy(revocation)
+        key = owned["delegation_id"]
+        held = self._records.setdefault(key, owned)
+        if held is not owned:
+            return AuthorityRevocationInsertion(inserted=False, stored=copy.deepcopy(held))
+        self._tracked.add(key)
+        return AuthorityRevocationInsertion(inserted=True, stored=copy.deepcopy(owned))

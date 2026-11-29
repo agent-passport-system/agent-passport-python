@@ -93,8 +93,8 @@ class AuthorityRevocationInsertion:
     """What a store's first-write primitive reports.
 
     ``inserted`` is the only way a caller learns whether this call was the write
-    that took the first-wins slot. ``stored`` is the record passed in when
-    ``inserted`` is True and the record already held when it is False, so a
+    that took the first-wins slot. ``stored`` is a copy of the record passed in when
+    ``inserted`` is True and of the record already held when it is False, so a
     caller that must tell them apart reads ``inserted`` rather than comparing
     bytes.
     """
@@ -130,7 +130,16 @@ class AuthorityRevocationStore(Protocol):
         """
 
     def get(self, delegation_id: str) -> dict | None:
-        """The revocation recorded for ``delegation_id``, or None when none is."""
+        """The revocation recorded for ``delegation_id``, or None when none is.
+
+        A store owns the records it accepts. Neither the dict passed to
+        insert_verified_revocation() nor any value returned by get() or in
+        ``stored`` may be a way to change the record held: keep an independent
+        copy and hand out copies or immutable values. This fixes the stored
+        evidence, not the verdict. The resolver verifies the record on every
+        read, and a key resolver whose answers change can still change what it
+        reports.
+        """
 
     def insert_verified_revocation(self, revocation: dict) -> AuthorityRevocationInsertion:
         """Persistence primitive. Write ``revocation`` only when this store holds

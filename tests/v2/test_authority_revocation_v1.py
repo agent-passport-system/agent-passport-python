@@ -809,3 +809,53 @@ def test_an_untracked_root_yields_indeterminate_never_valid():
     assert outcome.valid is False
     assert outcome.failures[0].code == "REVOCATION_UNKNOWN"
     assert outcome.failures[0].index == 0
+
+
+def test_store_owns_accepted_evidence_returned_references_cannot_change_it():
+    delegation = _root()
+    store = InMemoryAuthorityRevocationStore()
+    resolve = _resolver(store)
+    original = _revoke_by_issuer(delegation)
+    expected = canonicalize_jcs(original)
+
+    accepted = _record(store, delegation, original)
+    assert accepted.inserted is True
+    assert resolve(delegation) == "revoked"
+
+    # Writes through the insertion result reach nothing the store holds.
+    accepted.stored["signature"] = "0" * 128
+    accepted.stored.clear()
+    assert canonicalize_jcs(store.get(delegation["delegation_id"])) == expected
+    assert resolve(delegation) == "revoked"
+
+    # Each get() is a fresh copy: writing to one leaves the next untouched.
+    got = store.get(delegation["delegation_id"])
+    got["reason_code"] = "tampered"
+    got["revoked_at"] = "2026-07-18T22:50:00.000Z"
+    assert store.get(delegation["delegation_id"]) is not got
+    assert canonicalize_jcs(store.get(delegation["delegation_id"])) == expected
+    assert resolve(delegation) == "revoked"
+
+
+def test_store_ownership_on_the_direct_primitive_keeps_first_wins():
+    delegation = _root()
+    store = InMemoryAuthorityRevocationStore()
+    first = _revoke_by_issuer(delegation)
+    second = _revoke_by_issuer(
+        delegation, revoked_at="2026-07-18T22:40:00.000Z", nonce="d0d1d2d3d4d5d6d7d8d9dadbdcdddedf"
+    )
+    caller = dict(first)
+    inserted = store.insert_verified_revocation(caller)
+    assert inserted.inserted is True
+    assert inserted.stored is not caller
+
+    # The caller's own dict stays the caller's.
+    caller["signature"] = "0" * 128
+    assert canonicalize_jcs(store.get(delegation["delegation_id"])) == canonicalize_jcs(first)
+
+    repeated = store.insert_verified_revocation(second)
+    assert repeated.inserted is False
+    assert canonicalize_jcs(repeated.stored) == canonicalize_jcs(first)
+    repeated.stored.clear()
+    assert canonicalize_jcs(store.get(delegation["delegation_id"])) == canonicalize_jcs(first)
+    assert _resolver(store)(delegation) == "revoked"
