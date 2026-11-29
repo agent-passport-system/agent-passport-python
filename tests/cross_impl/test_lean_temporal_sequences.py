@@ -188,6 +188,8 @@ class _Corpus(TypedDict):
 class _Buffered:
     at: int
     op: _StoreOp | _Observe
+    state: _Expected
+    index: int
 
 
 @dataclass
@@ -229,7 +231,7 @@ class _ReplayRun:
 
 
 _RAW = Path(__file__).with_name("lean-temporal-sequences.json").read_bytes()
-_SHA256 = "d04701426efd0ad9b8eea5592a50c8556fa0d893c20ad265257ba937d8d6ab37"
+_SHA256 = "7c26fbb5a99c0b357ef2c9e2bb7bd48b6c36f1b6a352e657e2d733263a860d04"
 _CORPUS = cast(_Corpus, json.loads(_RAW))
 _EPOCH = datetime.fromisoformat(_CORPUS["epoch"].replace("Z", "+00:00"))
 _UNIT = {"usd": "iso4217:USD:minor"}
@@ -354,7 +356,12 @@ def _replay(trace: _Trace, name: str, registry: _Registry) -> set[str]:
     queue: deque[str] = deque()
     reads: list[str] = []
 
+    past_queue = 0
+
     def now() -> str:
+        nonlocal past_queue
+        if not queue:
+            past_queue += 1
         value = queue.popleft() if queue else current
         reads.append(value)
         return value
@@ -403,17 +410,54 @@ def _replay(trace: _Trace, name: str, registry: _Registry) -> set[str]:
             while cursor < len(pending.buffered):
                 item = pending.buffered[cursor]
                 cursor += 1
+                inside = f"{name} event {item.index} inside session {pending.begin['session']}"
                 if item.op["kind"] == "observe":
                     assert member == item.op["member"], (
                         f"{name} session {pending.begin['session']} [sdk] next observed "
                         f"member {member!r} != {item.op['member']!r}"
                     )
+                    compare_state(item.state, inside)
                     return plain(delegation)
                 apply_store(item.op)
+                compare_state(item.state, inside)
             return "unknown"
         except AssertionError as error:
             callback_failure = error
             raise
+
+    def compare_state(expected_state: _Expected, where: str) -> None:
+        status = {str(m["id"]): plain(registry.records[m["id"]]) for m in _CORPUS["registry"]}
+        assert status == expected_state["status"], (
+            f"{where} [sdk] revocation status {status!r} != {step['state']['status']!r}"
+        )
+        assert sorted(map(str, sessions)) == sorted(expected_state["sessions"]), (
+            f"{where} [sdk] completed session ids"
+        )
+        for sid, session in sessions.items():
+            _compare_outcome(session.outcome, expected_state["sessions"][str(sid)], f"{where} session {sid}")
+        assert assoc == expected_state["assoc"], (
+            f"{where} [harness] association {assoc!r} != {step['state']['assoc']!r}"
+        )
+        got = _observed(ledger, list(expected_state["reservations"]), registry)
+        for key in ledger._counters:
+            assert registry.lean_id.get(key) in registry.bounded, (
+                f"{where} [sdk] unexpected counter {key}"
+            )
+        ref_keys = {_action_ref(int(ref)) for ref in expected_state["reservations"]}
+        for key in ledger._reservations:
+            assert key in ref_keys, f"{where} [sdk] unexpected reservation {key}"
+        assert got["counters"] == expected_state["counters"], (
+            f"{where} [sdk] counters {got['counters']!r} != {step['state']['counters']!r}"
+        )
+        for ref, expected in expected_state["reservations"].items():
+            actual = got["reservations"][ref]
+            if expected is None:
+                assert actual is None, f"{where} [sdk] reservation {ref}: {actual!r} != None"
+                continue
+            assert actual is not None, f"{where} [sdk] missing reservation {ref}"
+            assert actual == expected, (
+                f"{where} [sdk] reservation {ref} (ids in chain order): {actual!r} != {expected!r}"
+            )
 
     verifiers = [create_authority_chain_verifier(AuthorityVerifierConfig(
         f"lean-temporal-verifier-{vid}", "lean-temporal-store", now,
@@ -438,10 +482,10 @@ def _replay(trace: _Trace, name: str, registry: _Registry) -> set[str]:
             assert op["session"] == pending.begin["session"], (
                 f"{where} [harness] observation session"
             )
-            pending.buffered.append(_Buffered(step["at"], op))
+            pending.buffered.append(_Buffered(step["at"], op, step["state"], index))
         elif op["kind"] in ("track", "accept"):
             if pending is not None:
-                pending.buffered.append(_Buffered(step["at"], op))
+                pending.buffered.append(_Buffered(step["at"], op, step["state"], index))
             else:
                 apply_store(op)
         elif op["kind"] == "complete":
@@ -454,6 +498,8 @@ def _replay(trace: _Trace, name: str, registry: _Registry) -> set[str]:
             queue = deque([_instant(active.at), *[
                 _instant(item.at) for item in observations for _ in range(2)
             ], current])
+            queued = len(queue)
+            past_queue = 0
             reads = []
             query_calls = []
             callback_failure = None
@@ -486,6 +532,9 @@ def _replay(trace: _Trace, name: str, registry: _Registry) -> set[str]:
                 cursor += 1
                 assert item.op["kind"] != "observe", f"{where} [sdk] unconsumed observation"
                 apply_store(item.op)
+                compare_state(
+                    item.state, f"{name} event {item.index} inside session {active.begin['session']}"
+                )
             failure = checked.result.failures[0] if checked.result.failures else None
             outcome: _Outcome = {"state": "valid"} if checked.result.state == "valid" else {
                 "state": checked.result.state,
@@ -495,7 +544,9 @@ def _replay(trace: _Trace, name: str, registry: _Registry) -> set[str]:
             _compare_outcome(outcome, step["state"]["sessions"][str(op["session"])], where)
             if outcome["state"] != "valid":
                 coverage.add(cast(str, outcome["code"]))
+            assert past_queue == 0, f"{where} [sdk] clock read beyond the trace times"
             if checked.ok:
+                assert len(reads) == queued, f"{where} [sdk] clock reads of a valid verification"
                 context = checked.chain.context
                 assert context.evaluated_at == _instant(active.at), (
                     f"{where} [sdk] evaluatedAt {context.evaluated_at!r} != {_instant(active.at)!r}"
@@ -563,38 +614,7 @@ def _replay(trace: _Trace, name: str, registry: _Registry) -> set[str]:
         if pending is not None:
             continue
 
-        status = {str(m["id"]): plain(registry.records[m["id"]]) for m in _CORPUS["registry"]}
-        assert status == step["state"]["status"], (
-            f"{where} [sdk] revocation status {status!r} != {step['state']['status']!r}"
-        )
-        assert sorted(map(str, sessions)) == sorted(step["state"]["sessions"]), (
-            f"{where} [sdk] completed session ids"
-        )
-        for sid, session in sessions.items():
-            _compare_outcome(session.outcome, step["state"]["sessions"][str(sid)], f"{where} session {sid}")
-        assert assoc == step["state"]["assoc"], (
-            f"{where} [harness] association {assoc!r} != {step['state']['assoc']!r}"
-        )
-        got = _observed(ledger, list(step["state"]["reservations"]), registry)
-        for key in ledger._counters:
-            assert registry.lean_id.get(key) in registry.bounded, (
-                f"{where} [sdk] unexpected counter {key}"
-            )
-        ref_keys = {_action_ref(int(ref)) for ref in step["state"]["reservations"]}
-        for key in ledger._reservations:
-            assert key in ref_keys, f"{where} [sdk] unexpected reservation {key}"
-        assert got["counters"] == step["state"]["counters"], (
-            f"{where} [sdk] counters {got['counters']!r} != {step['state']['counters']!r}"
-        )
-        for ref, expected in step["state"]["reservations"].items():
-            actual = got["reservations"][ref]
-            if expected is None:
-                assert actual is None, f"{where} [sdk] reservation {ref}: {actual!r} != None"
-                continue
-            assert actual is not None, f"{where} [sdk] missing reservation {ref}"
-            assert {**actual, "ids": sorted(actual["ids"])} == {
-                **expected, "ids": sorted(expected["ids"]),
-            }, f"{where} [sdk] reservation {ref}: {actual!r} != {expected!r}"
+        compare_state(step["state"], where)
     assert pending is None, f"{name} [harness] unfinished session"
     return coverage
 
@@ -610,12 +630,14 @@ def test_every_f8_trace_matches_sdk_and_harness(
     if replay_run.disagreement:
         pytest.skip("stopped after the first disagreement")
     try:
+        coverage: set[str] = set()
         for index, trace in enumerate(_CORPUS[part]):
-            replay_run.coverage.update(_replay(trace, f"{part} trace {index}", registry))
-        if part == "generated":
+            coverage.update(_replay(trace, f"{part} trace {index}", registry))
+        replay_run.coverage.update(coverage)
+        if True:
             for code in ("REVOKED", "REVOCATION_UNKNOWN", "AUTHORITY_STALE",
                          "AUTHORITY_CONTEXT_MISMATCH", "DISPATCHED", "DISPATCH_REFUSED"):
-                assert code in replay_run.coverage, f"[harness] replay coverage missing {code}"
+                assert code in coverage, f"[harness] {part} replay coverage missing {code}"
     except Exception:
         replay_run.disagreement = True
         raise

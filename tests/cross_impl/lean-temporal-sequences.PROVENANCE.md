@@ -7,11 +7,11 @@ file in the Python repository.
 |---|---|
 | source repository | `agent-passport-system/agent-passport-system` |
 | source branch | `f8d-correspondence` |
-| source commit | `d2657aa9696297502bbca75d6476b9491488bf4b` |
+| source commit | `671f1c1701b8b19062942b80d8f8e399e09e4b62` |
 | source path | `tests/v2/fixtures/lean-temporal-sequences.json` |
 | generator | `formal/lean/TemporalVectors.lean`, using `formal/lean/APSFormal/Temporal.lean` |
 | replay reference | `tests/v2/lean-temporal-sequences.test.ts` at the source commit |
-| SHA-256 | `d04701426efd0ad9b8eea5592a50c8556fa0d893c20ad265257ba937d8d6ab37` |
+| SHA-256 | `7c26fbb5a99c0b357ef2c9e2bb7bd48b6c36f1b6a352e657e2d733263a860d04` |
 
 The generator's command, run from `formal/lean` in the source repository, is:
 
