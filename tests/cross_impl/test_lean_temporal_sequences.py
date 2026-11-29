@@ -481,6 +481,8 @@ def _replay(trace: _Trace, name: str, registry: _Registry) -> set[str]:
         if op["kind"] == "begin":
             assert pending is None, f"{where} [harness] overlapping sessions"
             pending = _Pending(op, step["at"], index)
+            # The state after Begin is compared here, since the session is open from now on.
+            compare_state(step["state"], where)
         elif op["kind"] == "observe":
             assert pending is not None, f"{where} [harness] observation without begin"
             assert op["session"] == pending.begin["session"], (
@@ -549,8 +551,13 @@ def _replay(trace: _Trace, name: str, registry: _Registry) -> set[str]:
             if outcome["state"] != "valid":
                 coverage.add(cast(str, outcome["code"]))
             assert past_queue == 0, f"{where} [sdk] clock read beyond the trace times"
+            # The SDK reads the evaluation time, the start and end of each revocation query,
+            # and the completion time only when every phase passed, so a failed
+            # verification reads exactly one time fewer than was queued.
+            assert len(reads) == (queued if checked.ok else queued - 1), (
+                f"{where} [sdk] clock reads {len(reads)} of {queued} queued"
+            )
             if checked.ok:
-                assert len(reads) == queued, f"{where} [sdk] clock reads of a valid verification"
                 context = checked.chain.context
                 assert context.evaluated_at == _instant(active.at), (
                     f"{where} [sdk] evaluatedAt {context.evaluated_at!r} != {_instant(active.at)!r}"
@@ -647,7 +654,7 @@ def test_every_f8_trace_matches_sdk_and_harness(
         raise
 
 
-@pytest.mark.parametrize("corruption", ["counter", "code", "session", "association"])
+@pytest.mark.parametrize("corruption", ["counter", "code", "session", "association", "begin", "unknown_session"])
 def test_negative_controls_reject_corrupted_expectations(
     registry: _Registry, replay_run: _ReplayRun, corruption: str,
 ) -> None:
@@ -671,6 +678,28 @@ def test_negative_controls_reject_corrupted_expectations(
             "state": "invalid", "code": "REVOKED", "index": 0,
         }
         message = r"\[sdk\] session outcome"
+    elif corruption == "begin":
+        begin = next(step for step in trace["events"] if step["do"]["kind"] == "begin")
+        begin["state"]["status"]["1"] = "unknown" if begin["state"]["status"]["1"] == "active" else "active"
+        message = r"\[sdk\] revocation status"
+    elif corruption == "unknown_session":
+        # Inside a session that legitimately ends REVOCATION_UNKNOWN: a failure raised
+        # inside the SDK's revocation callback must still fail the replay, not turn into
+        # the unknown verdict the session expects anyway.
+        def ends_unknown(step: _Step) -> bool:
+            if step["do"]["kind"] != "complete":
+                return False
+            outcome = step["state"]["sessions"][str(cast(_Complete, step["do"])["session"])]
+            return outcome.get("code") == "REVOCATION_UNKNOWN"
+        index = next(i for i, t in enumerate(_CORPUS["boundary"]) if any(ends_unknown(e) for e in t["events"]))
+        trace = copy.deepcopy(_CORPUS["boundary"][index])
+        done = next(i for i, e in enumerate(trace["events"]) if ends_unknown(e))
+        at = done - 1
+        while trace["events"][at]["do"]["kind"] != "observe":
+            at -= 1
+        counters = trace["events"][at]["state"]["counters"]
+        counters[next(iter(counters))][1] += 1
+        message = r"inside session.*\[sdk\] counters"
     else:
         reserve_op = cast(_Reserve, reserved["do"])
         association = reserved["state"]["assoc"][str(reserve_op["ref"])]
