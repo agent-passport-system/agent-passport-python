@@ -39,7 +39,11 @@ class InMemoryAuthorityRevocationStore:
       result hand out fresh deep copies. Accepted evidence cannot be changed
       through a reference the caller passed in or received back. This fixes the
       stored bytes, not the verdict: the resolver still verifies on every read,
-      so a key resolver that changes can still change the answer.
+      so a key resolver that changes can still change the answer. Ownership is
+      stated for plain record data (dict, list, str, int, float, bool, None),
+      which is what record_authority_revocation() passes in. copy.deepcopy is
+      not an isolation guarantee for arbitrary objects with their own copy
+      behaviour.
     - insert_verified_revocation() brings its target into the tracked view.
       Recording a revocation for a delegation is a statement that this store has
       an opinion about that delegation.

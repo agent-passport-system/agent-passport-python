@@ -859,3 +859,32 @@ def test_store_ownership_on_the_direct_primitive_keeps_first_wins():
     repeated.stored.clear()
     assert canonicalize_jcs(store.get(delegation["delegation_id"])) == canonicalize_jcs(first)
     assert _resolver(store)(delegation) == "revoked"
+
+
+def test_store_ownership_first_wins_under_concurrent_inserts():
+    import threading
+
+    delegation = _root()
+    candidates = [
+        _revoke_by_issuer(delegation, nonce=f"{i:032x}") for i in range(16)
+    ]
+    for _ in range(20):
+        store = InMemoryAuthorityRevocationStore()
+        barrier = threading.Barrier(len(candidates))
+        results = [None] * len(candidates)
+
+        def insert(i):
+            barrier.wait()
+            results[i] = store.insert_verified_revocation(candidates[i])
+
+        threads = [threading.Thread(target=insert, args=(i,)) for i in range(len(candidates))]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        winners = [i for i, r in enumerate(results) if r.inserted]
+        assert len(winners) == 1
+        held = canonicalize_jcs(store.get(delegation["delegation_id"]))
+        assert held == canonicalize_jcs(candidates[winners[0]])
+        assert all(canonicalize_jcs(r.stored) == held for r in results)
