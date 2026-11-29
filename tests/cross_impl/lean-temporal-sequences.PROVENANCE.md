@@ -6,8 +6,8 @@ file in the Python repository.
 | field | value |
 |---|---|
 | source repository | `agent-passport-system/agent-passport-system` |
-| source branch | `f8d-correspondence` |
-| source commit | `671f1c1701b8b19062942b80d8f8e399e09e4b62` |
+| source branch | `main` |
+| source commit | `189a85d5dc2acbe2a84c7f459129de8c53d7f146` |
 | source path | `tests/v2/fixtures/lean-temporal-sequences.json` |
 | generator | `formal/lean/TemporalVectors.lean`, using `formal/lean/APSFormal/Temporal.lean` |
 | replay reference | `tests/v2/lean-temporal-sequences.test.ts` at the source commit |
