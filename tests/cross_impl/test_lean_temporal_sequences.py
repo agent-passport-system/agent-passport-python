@@ -471,6 +471,10 @@ def _replay(trace: _Trace, name: str, registry: _Registry) -> set[str]:
     for index, step in enumerate(trace["events"]):
         op = step["do"]
         where = f"{name} event {index} {json.dumps(op, sort_keys=True)}"
+        # Several harness checks are implied only for time-ordered traces, so the order is asserted.
+        assert index == 0 or trace["events"][index - 1]["at"] <= step["at"], (
+            f"{where} [harness] trace times go down"
+        )
         current = _instant(step["at"])
         queue.clear()
         code, layer = "NONE", "[sdk]"
