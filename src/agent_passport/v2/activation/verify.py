@@ -333,6 +333,16 @@ def verify_activation(
     define. A caller using it must also declare ``accepted_attestation_record_types``, or the
     module has no stated basis for accepting the record at all.
 
+    The preimage has to cover every member the finding depends on: ``record_type``,
+    ``attestor``, ``verification_method``, ``attested_at``, ``attestor_role``,
+    ``condition_id``, ``event_type``, ``event_id``, ``assertion``, ``occurred_at`` and
+    ``not_occurred_through``. A member it leaves out is not authenticated by the signature,
+    and whoever presents the record can change it. The module cannot see which members a
+    caller's preimage covers, so this is the caller's obligation. What the module does
+    guarantee is narrower: one set of signed bytes counts once, and if it is presented with
+    members that lead to different findings, the verdict is ``CONDITION_EVIDENCE_CONFLICT``
+    rather than whichever presentation came first.
+
     Proposed. Concept source: aeoess/agent-authority-lifecycle, invariant candidates CAND-04
     and CAND-13 (activation half) and BROAD-L7. Not required by draft-pidlisnyi-aps-03.
     """
@@ -400,7 +410,11 @@ def verify_activation(
         "not_occurred_through_action": 0,
     }
 
-    counted: set[bytes] = set()
+    # Each distinct set of signed bytes, with the finding its first presentation gave. The same
+    # bytes giving a different finding later means members outside the signature changed the
+    # finding, and that is treated as a conflict, so the verdict does not depend on order.
+    counted: dict[bytes, str] = {}
+    signed_content_disagrees = False
     for attestation in presented:
         if not isinstance(attestation, dict):
             raise ActivationError("ATTESTATION_MALFORMED", "an attestation is not a mapping")
@@ -418,9 +432,12 @@ def verify_activation(
             accepted_attestation_record_types,
         )
         if ok:
-            if identity not in counted:
-                counted.add(identity)
+            first = counted.get(identity)
+            if first is None:
+                counted[identity] = outcome
                 counts[outcome] += 1
+            elif first != outcome:
+                signed_content_disagrees = True
             findings.append(
                 ActivationFinding(
                     attestation_id=attestation_id, attestor=attestor, finding=outcome
@@ -444,7 +461,9 @@ def verify_activation(
 
     threshold = validated["threshold"]
 
-    if counts["occurred_by_action"] > 0 and counts["not_occurred_through_action"] > 0:
+    if signed_content_disagrees or (
+        counts["occurred_by_action"] > 0 and counts["not_occurred_through_action"] > 0
+    ):
         return result(_not_established_for("CONDITION_EVIDENCE_CONFLICT"))
     if counts["occurred_by_action"] >= threshold:
         return result(lifecycle_state(verdict="valid", reason_code="ACTIVATION_ESTABLISHED"))

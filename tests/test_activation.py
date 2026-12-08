@@ -663,3 +663,65 @@ def test_relabelling_the_record_type_of_one_signed_record_does_not_count_it_twic
     assert result.rejections == ()
     assert len(result.findings) == 2
     assert result.state.reason_code == "ACTIVATION_THRESHOLD_NOT_MET"
+
+
+# A caller's preimage that leaves decision members out of the signed bytes. The module cannot
+# authenticate those members, but the verdict must not depend on presentation order.
+
+
+def _loose(**overrides):
+    base = VECTORS["attestations"]["ATT_OCCURRED_ON_TIME"]
+    signed = "a statement whose bytes leave the decision members out"
+    record = {
+        **base,
+        "record_type": FOREIGN_TYPE,
+        "fixture_signed_bytes": signed,
+        "signature": sign_ed25519(signed, _seed_key_for(base["verification_method"])),
+    }
+    for k, v in overrides.items():
+        if v is None:
+            record.pop(k, None)
+        else:
+            record[k] = v
+    return record
+
+
+def _run_loose(order):
+    return verify_activation(
+        condition=condition_of("COND_EVENT"),
+        delegation_id=VECTORS["delegation_id"],
+        action_instant=VECTORS["clock"]["T_ACTION"],
+        attestations=order,
+        resolve_attestor_role=resolve_attestor_role,
+        resolve_verification_key=resolve_verification_key,
+        accepted_attestation_record_types=[FOREIGN_TYPE],
+        attestation_preimage=lambda a: a["fixture_signed_bytes"],
+    )
+
+
+def test_one_set_of_signed_bytes_shown_as_both_positive_and_negative_is_a_conflict_in_either_order():
+    positive = _loose()
+    negative = _loose(
+        assertion="condition_not_occurred_through",
+        not_occurred_through=VECTORS["attestations"]["ATT_NOT_OCCURRED_THROUGH_ACTION"][
+            "not_occurred_through"
+        ],
+        occurred_at=None,
+    )
+    for order in ([positive, negative], [negative, positive]):
+        result = _run_loose(order)
+        assert result.rejections == ()
+        assert len(result.findings) == 2
+        assert result.state.reason_code == "CONDITION_EVIDENCE_CONFLICT"
+
+
+def test_one_set_of_signed_bytes_shown_with_two_occurrence_instants_is_a_conflict_in_either_order():
+    on_time = _loose()
+    late = _loose(occurred_at=VECTORS["attestations"]["ATT_OCCURRED_AFTER_ACTION"]["occurred_at"])
+    for order in ([on_time, late], [late, on_time]):
+        result = _run_loose(order)
+        assert sorted(f.finding for f in result.findings) == [
+            "occurred_after_action",
+            "occurred_by_action",
+        ]
+        assert result.state.reason_code == "CONDITION_EVIDENCE_CONFLICT"
