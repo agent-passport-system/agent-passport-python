@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 
+from agent_passport.crypto import sign as sign_ed25519
 from agent_passport.crypto import verify as verify_ed25519
 from agent_passport.v2.activation import (
     ACTIVATION_ASSERTIONS,
@@ -503,3 +504,148 @@ def test_invariant_l1_a_revoked_instrument_is_not_rescued_by_activation_evidence
     )
     assert composite.lifecycle.verdict == "invalid"
     assert composite.lifecycle.reason_code == "REVOKED"
+
+
+# ── the threshold counts distinct attestations (draft-pidlisnyi-aps-05, 8.3.1) ─────────
+
+
+def _run(condition: str, presented: list[str], at: str = "T_ACTION"):
+    return verify_activation(
+        condition=condition_of(condition),
+        delegation_id=VECTORS["delegation_id"],
+        action_instant=VECTORS["clock"][at],
+        attestations=[VECTORS["attestations"][label] for label in presented],
+        resolve_attestor_role=resolve_attestor_role,
+        resolve_verification_key=resolve_verification_key,
+    )
+
+
+def test_one_attestation_presented_twice_counts_once_and_misses_a_threshold_of_two():
+    result = _run("COND_EVENT_T2", ["ATT_OCCURRED_ON_TIME", "ATT_OCCURRED_ON_TIME"])
+    assert result.state.verdict == "not_established"
+    assert result.state.reason_code == "ACTIVATION_THRESHOLD_NOT_MET"
+
+
+def test_a_repeated_presentation_still_appears_once_per_presentation():
+    result = _run("COND_EVENT_T2", ["ATT_OCCURRED_ON_TIME", "ATT_OCCURRED_ON_TIME"])
+    record = VECTORS["attestations"]["ATT_OCCURRED_ON_TIME"]
+    assert result.rejections == ()
+    assert [(f.attestation_id, f.attestor, f.finding) for f in result.findings] == [
+        (record["attestation_id"], record["attestor"], "occurred_by_action"),
+        (record["attestation_id"], record["attestor"], "occurred_by_action"),
+    ]
+
+
+def test_two_distinct_valid_attestations_from_the_same_attestor_count_as_two():
+    a = VECTORS["attestations"]["ATT_OCCURRED_ON_TIME"]
+    b = VECTORS["attestations"]["ATT_OCCURRED_NO_ROLE_CLAIM"]
+    assert a["attestor"] == b["attestor"]
+    assert activation_attestation_signature_input(a) != activation_attestation_signature_input(b)
+    result = _run("COND_EVENT_T2", ["ATT_OCCURRED_ON_TIME", "ATT_OCCURRED_NO_ROLE_CLAIM"])
+    assert result.state.verdict == "valid"
+    assert result.state.reason_code == "ACTIVATION_ESTABLISHED"
+
+
+def test_a_repeat_does_not_change_a_threshold_that_distinct_attestations_already_meet():
+    result = _run(
+        "COND_EVENT_T2",
+        ["ATT_OCCURRED_ON_TIME", "ATT_OCCURRED_ON_TIME", "ATT_MONITOR_C_OCCURRED"],
+    )
+    assert result.state.verdict == "valid"
+
+
+def test_a_repeated_attestation_still_meets_a_threshold_of_one():
+    result = _run("COND_EVENT", ["ATT_OCCURRED_ON_TIME", "ATT_OCCURRED_ON_TIME"])
+    assert result.state.verdict == "valid"
+
+
+def test_a_negative_finding_needs_the_threshold_as_a_positive_one_does():
+    result = _run("COND_EVENT_T2", ["ATT_NOT_OCCURRED_THROUGH_ACTION"])
+    assert result.state.verdict == "not_established"
+    assert result.state.reason_code == "ACTIVATION_THRESHOLD_NOT_MET"
+
+
+def test_a_negative_presented_twice_does_not_meet_a_threshold_of_two():
+    result = _run(
+        "COND_EVENT_T2",
+        ["ATT_NOT_OCCURRED_THROUGH_ACTION", "ATT_NOT_OCCURRED_THROUGH_ACTION"],
+    )
+    assert result.state.reason_code == "ACTIVATION_THRESHOLD_NOT_MET"
+
+
+def test_conflict_is_decided_on_presence_before_any_count_reaches_the_threshold():
+    result = _run("COND_EVENT_T2", ["ATT_OCCURRED_ON_TIME", "ATT_NOT_OCCURRED_THROUGH_ACTION"])
+    assert result.state.verdict == "not_established"
+    assert result.state.reason_code == "CONDITION_EVIDENCE_CONFLICT"
+
+
+def test_repeating_one_side_of_a_conflict_does_not_resolve_it():
+    result = _run(
+        "COND_EVENT",
+        ["ATT_OCCURRED_ON_TIME", "ATT_OCCURRED_ON_TIME", "ATT_NOT_OCCURRED_THROUGH_ACTION"],
+    )
+    assert result.state.reason_code == "CONDITION_EVIDENCE_CONFLICT"
+
+
+def test_findings_of_different_kinds_are_not_added_together_toward_the_threshold():
+    result = _run("COND_EVENT_T2", ["ATT_OCCURRED_ON_TIME", "ATT_OCCURRED_AFTER_ACTION"])
+    assert result.state.verdict == "not_established"
+    assert result.state.reason_code == "ACTIVATION_THRESHOLD_NOT_MET"
+
+
+# Records whose signed bytes a caller's preimage function names. The keys follow the vectors'
+# own seed convention, so no key material is added to the repository.
+
+
+def _seed_key_for(method: str) -> str:
+    label = VECTORS["seed_labels"][method]
+    return hashlib.sha256(f"aps-conformance:activation-v0:{label}".encode("utf-8")).hexdigest()
+
+
+def _signed_foreign(record_type: str, signed_bytes: str) -> dict:
+    base = VECTORS["attestations"]["ATT_WRONG_RECORD_TYPE"]
+    return {
+        **base,
+        "record_type": record_type,
+        "fixture_signed_bytes": signed_bytes,
+        "signature": sign_ed25519(signed_bytes, _seed_key_for(base["verification_method"])),
+    }
+
+
+def _run_foreign(attestations: list, accepted: list, preimage):
+    return verify_activation(
+        condition=condition_of("COND_EVENT_T2"),
+        delegation_id=VECTORS["delegation_id"],
+        action_instant=VECTORS["clock"]["T_ACTION"],
+        attestations=attestations,
+        resolve_attestor_role=resolve_attestor_role,
+        resolve_verification_key=resolve_verification_key,
+        accepted_attestation_record_types=accepted,
+        attestation_preimage=preimage,
+    )
+
+
+def test_a_caller_preimage_function_is_called_once_per_presentation():
+    calls = []
+
+    def preimage(a):
+        calls.append(1)
+        return activation_attestation_signature_input(a)
+
+    record = VECTORS["attestations"]["ATT_WRONG_RECORD_TYPE"]
+    result = _run_foreign([record, record], [FOREIGN_TYPE], preimage)
+    assert len(calls) == 2
+    assert result.state.reason_code == "ACTIVATION_THRESHOLD_NOT_MET"
+
+
+def test_a_record_type_and_a_preimage_cannot_run_together_into_another_pair():
+    first = _signed_foreign(FOREIGN_TYPE, "extra\x00body")
+    second = _signed_foreign(f"{FOREIGN_TYPE}\x00extra", "body")
+    result = _run_foreign(
+        [first, second],
+        [FOREIGN_TYPE, f"{FOREIGN_TYPE}\x00extra"],
+        lambda a: a["fixture_signed_bytes"],
+    )
+    assert result.rejections == ()
+    assert result.state.verdict == "valid"
+    assert result.state.reason_code == "ACTIVATION_ESTABLISHED"
