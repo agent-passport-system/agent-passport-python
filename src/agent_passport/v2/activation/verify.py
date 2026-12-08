@@ -119,18 +119,22 @@ def _classify(
     resolve_verification_key: Callable[..., Any],
     attestation_preimage: Callable[[dict], str] | None,
     accepted_record_types: Sequence[str] | None,
-) -> tuple[bool, str, tuple[str, bytes] | None]:
+) -> tuple[bool, str, bytes | None]:
     """Returns ``(True, finding, identity)`` for an accepted record and
     ``(False, reason_code, None)`` otherwise.
 
-    ``identity`` is what makes two presented records the same attestation: the same record
-    type and the same signed bytes. Ed25519 is deterministic, so the same signer signing the
-    same bytes yields the same record. Counting this identity rather than each presentation
-    is what stops one signed attestation, presented twice, from meeting a threshold of two
-    (draft-pidlisnyi-aps-05, Section 8.3.1). The attestor is deliberately NOT part of it:
-    two distinct attestations from one attestor are two attestations, and a model needing
-    distinct attestors says so itself. The bytes are the ones the signature was verified
-    over here, so a caller's preimage function is called once per presentation."""
+    ``identity`` is what makes two presented records the same attestation: the same signed
+    bytes. draft-pidlisnyi-aps-05, Section 8.3.1: "a record with the same signed content as
+    one already counted is the same attestation". Counting this identity rather than each
+    presentation is what stops one signed attestation, presented twice, from meeting a
+    threshold of two.
+
+    Only signed bytes enter it. A member the signature does not cover, such as the record
+    type under a caller's preimage that leaves it out, cannot make one signed record count
+    twice by being relabelled. The default preimage covers every member except
+    ``attestation_id`` and ``signature``, so there the record type and the attestor are
+    already part of these bytes. The bytes are the ones the signature was verified over
+    here, so a caller's preimage function is called once per presentation."""
     uses_own_preimage = attestation_preimage is None
 
     # 1. Record type. A record whose type the model has not declared it accepts for this
@@ -174,7 +178,7 @@ def _classify(
         signature_ok = False
     if not signature_ok:
         return False, "ATTESTATION_SIGNATURE_UNVERIFIED", None
-    identity = (record_type, preimage.encode("utf-8"))
+    identity = preimage.encode("utf-8")
 
     # 3. The verification method has to belong to the attestor the body names, or a valid
     #    signature says nothing about who attested.
@@ -396,7 +400,7 @@ def verify_activation(
         "not_occurred_through_action": 0,
     }
 
-    counted: set[tuple[str, bytes]] = set()
+    counted: set[bytes] = set()
     for attestation in presented:
         if not isinstance(attestation, dict):
             raise ActivationError("ATTESTATION_MALFORMED", "an attestation is not a mapping")

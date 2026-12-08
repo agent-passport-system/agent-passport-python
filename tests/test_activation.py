@@ -638,7 +638,7 @@ def test_a_caller_preimage_function_is_called_once_per_presentation():
     assert result.state.reason_code == "ACTIVATION_THRESHOLD_NOT_MET"
 
 
-def test_a_record_type_and_a_preimage_cannot_run_together_into_another_pair():
+def test_records_with_different_signed_bytes_count_separately_whatever_their_record_types():
     first = _signed_foreign(FOREIGN_TYPE, "extra\x00body")
     second = _signed_foreign(f"{FOREIGN_TYPE}\x00extra", "body")
     result = _run_foreign(
@@ -649,3 +649,17 @@ def test_a_record_type_and_a_preimage_cannot_run_together_into_another_pair():
     assert result.rejections == ()
     assert result.state.verdict == "valid"
     assert result.state.reason_code == "ACTIVATION_ESTABLISHED"
+
+
+def test_relabelling_the_record_type_of_one_signed_record_does_not_count_it_twice():
+    # The caller's preimage leaves the record type out, so the type is not signed content.
+    record = _signed_foreign(FOREIGN_TYPE, "one statement, signed once")
+    relabelled = {**record, "record_type": f"{FOREIGN_TYPE}-relabelled"}
+    result = _run_foreign(
+        [record, relabelled],
+        [FOREIGN_TYPE, f"{FOREIGN_TYPE}-relabelled"],
+        lambda a: a["fixture_signed_bytes"],
+    )
+    assert result.rejections == ()
+    assert len(result.findings) == 2
+    assert result.state.reason_code == "ACTIVATION_THRESHOLD_NOT_MET"
