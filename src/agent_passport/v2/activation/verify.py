@@ -119,8 +119,22 @@ def _classify(
     resolve_verification_key: Callable[..., Any],
     attestation_preimage: Callable[[dict], str] | None,
     accepted_record_types: Sequence[str] | None,
-) -> tuple[bool, str]:
-    """Returns ``(True, finding)`` for an accepted record, ``(False, reason_code)`` otherwise."""
+) -> tuple[bool, str, bytes | None]:
+    """Returns ``(True, finding, identity)`` for an accepted record and
+    ``(False, reason_code, None)`` otherwise.
+
+    ``identity`` is what makes two presented records the same attestation: the same signed
+    bytes. draft-pidlisnyi-aps-05, Section 8.3.1: "a record with the same signed content as
+    one already counted is the same attestation". Counting this identity rather than each
+    presentation is what stops one signed attestation, presented twice, from meeting a
+    threshold of two.
+
+    Only signed bytes enter it. A member the signature does not cover, such as the record
+    type under a caller's preimage that leaves it out, cannot make one signed record count
+    twice by being relabelled. The default preimage covers every member except
+    ``attestation_id`` and ``signature``, so there the record type and the attestor are
+    already part of these bytes. The bytes are the ones the signature was verified over
+    here, so a caller's preimage function is called once per presentation."""
     uses_own_preimage = attestation_preimage is None
 
     # 1. Record type. A record whose type the model has not declared it accepts for this
@@ -128,16 +142,16 @@ def _classify(
     record_type = attestation.get("record_type")
     if uses_own_preimage:
         if record_type != ACTIVATION_ATTESTATION_TYPE:
-            return False, "ATTESTATION_RECORD_TYPE_NOT_ACCEPTED"
+            return False, "ATTESTATION_RECORD_TYPE_NOT_ACCEPTED", None
     elif record_type not in (accepted_record_types or ()):
-        return False, "ATTESTATION_RECORD_TYPE_NOT_ACCEPTED"
+        return False, "ATTESTATION_RECORD_TYPE_NOT_ACCEPTED", None
 
     # 2. Signature, over the record's own bytes, under the key authorized at attested_at.
     attested_at = attestation.get("attested_at")
     if not isinstance(attested_at, str):
-        return False, "ATTESTATION_INSTANT_MALFORMED"
+        return False, "ATTESTATION_INSTANT_MALFORMED", None
     if not parse_rfc3339(attested_at).ok:
-        return False, "ATTESTATION_INSTANT_MALFORMED"
+        return False, "ATTESTATION_INSTANT_MALFORMED", None
     verification_method = attestation.get("verification_method")
     signature = attestation.get("signature")
     attestor = attestation.get("attestor")
@@ -146,13 +160,13 @@ def _classify(
         or not isinstance(signature, str)
         or not isinstance(attestor, str)
     ):
-        return False, "ATTESTATION_SIGNATURE_UNVERIFIED"
+        return False, "ATTESTATION_SIGNATURE_UNVERIFIED", None
     resolved = resolve_verification_key(attestor, verification_method, attested_at)
     # A resolver failure and a missing key are the same finding here: no accepted source
     # produced a key, so the record is not usable evidence. The granular key-resolution
     # outcomes belong to chain verification, which reports them on its own result.
     if not isinstance(resolved, str) or resolved == "":
-        return False, "ATTESTATION_SIGNATURE_UNVERIFIED"
+        return False, "ATTESTATION_SIGNATURE_UNVERIFIED", None
     preimage = (
         activation_attestation_signature_input(attestation)
         if uses_own_preimage
@@ -163,21 +177,22 @@ def _classify(
     except Exception:
         signature_ok = False
     if not signature_ok:
-        return False, "ATTESTATION_SIGNATURE_UNVERIFIED"
+        return False, "ATTESTATION_SIGNATURE_UNVERIFIED", None
+    identity = preimage.encode("utf-8")
 
     # 3. The verification method has to belong to the attestor the body names, or a valid
     #    signature says nothing about who attested.
     if not verification_method.startswith(attestor + "#"):
-        return False, "ATTESTATION_ATTESTOR_BINDING_MISMATCH"
+        return False, "ATTESTATION_ATTESTOR_BINDING_MISMATCH", None
 
     # 4. The attestor's own role claim, checked AGAINST the resolver. Never believed.
     claimed_role = attestation.get("attestor_role")
     if isinstance(claimed_role, str) and claimed_role != "":
         claimed = resolve_attestor_role(attestor, claimed_role, attested_at)
         if claimed == "unknown":
-            return False, "ATTESTATION_ATTESTOR_ROLE_UNKNOWN"
+            return False, "ATTESTATION_ATTESTOR_ROLE_UNKNOWN", None
         if claimed != "holds":
-            return False, "ATTESTATION_ROLE_CLAIM_CONFLICT"
+            return False, "ATTESTATION_ROLE_CLAIM_CONFLICT", None
 
     # 5. Does the attestor hold a role the condition requires? A source the model does not
     #    accept for THIS condition is not evidence in either direction: it cannot establish
@@ -196,7 +211,7 @@ def _classify(
             "ATTESTATION_ATTESTOR_ROLE_UNKNOWN"
             if any_unknown
             else "ATTESTATION_ATTESTOR_ROLE_MISMATCH"
-        )
+        ), None
 
     # 6. Condition binding.
     if (
@@ -204,7 +219,7 @@ def _classify(
         or attestation.get("event_type") != condition["event_type"]
         or attestation.get("event_id") != condition["event_id"]
     ):
-        return False, "ATTESTATION_CONDITION_MISMATCH"
+        return False, "ATTESTATION_CONDITION_MISMATCH", None
 
     # 7. What it establishes, measured on the instant the CONDITION declares governs.
     assertion = attestation.get("assertion")
@@ -215,29 +230,29 @@ def _classify(
             else attestation.get("occurred_at")
         )
         if not isinstance(raw, str):
-            return False, "ATTESTATION_UNKNOWN_ASSERTION"
+            return False, "ATTESTATION_UNKNOWN_ASSERTION", None
         parsed = parse_rfc3339(raw)
         if not parsed.ok:
-            return False, "ATTESTATION_INSTANT_MALFORMED"
+            return False, "ATTESTATION_INSTANT_MALFORMED", None
         return True, (
             "occurred_by_action" if parsed.ms <= action_ms else "occurred_after_action"
-        )
+        ), identity
 
     if assertion == "condition_not_occurred_through":
         raw = attestation.get("not_occurred_through")
         if not isinstance(raw, str):
-            return False, "ATTESTATION_UNKNOWN_ASSERTION"
+            return False, "ATTESTATION_UNKNOWN_ASSERTION", None
         parsed = parse_rfc3339(raw)
         if not parsed.ok:
-            return False, "ATTESTATION_INSTANT_MALFORMED"
+            return False, "ATTESTATION_INSTANT_MALFORMED", None
         # A negative that stops short of the action instant says nothing about the interval
         # between where it stops and the action. That is the coverage limb, not a source
         # problem.
         if parsed.ms < action_ms:
-            return False, "ATTESTATION_DOES_NOT_REACH_ACTION"
-        return True, "not_occurred_through_action"
+            return False, "ATTESTATION_DOES_NOT_REACH_ACTION", None
+        return True, "not_occurred_through_action", identity
 
-    return False, "ATTESTATION_UNKNOWN_ASSERTION"
+    return False, "ATTESTATION_UNKNOWN_ASSERTION", None
 
 
 def _not_established_for(code: str):
@@ -279,9 +294,10 @@ def verify_activation(
 
     NO RETROACTIVE ACTIVATION, KEYED ON THE CONDITION'S OWN INSTANT. A record putting the
     condition's first occurrence after the action instant leaves that action
-    ``not_yet_effective``, and the SAME record establishes the condition for any later
-    action. What the rule keys on is the condition's instant, not the instant someone wrote
-    the record: learning on Thursday that a condition was met on Monday is the normal case
+    ``not_yet_effective``, and the SAME record counts toward the condition for any later
+    action, subject to the threshold and conflict rules below. What the rule keys on is the
+    condition's instant, not the instant someone wrote the record: learning on Thursday
+    that a condition was met on Monday is the normal case
     for any model built around an after-the-fact determination, and under
     ``instant_basis: condition_occurrence`` such a record establishes the condition. A model
     that reads it the other way says so with ``instant_basis: attestation_written``.
@@ -294,6 +310,11 @@ def verify_activation(
       4. ``threshold`` records say occurred after  ``not_yet_effective``
       5. some accepted, fewer than ``threshold``   ``not_established``, ACTIVATION_THRESHOLD_NOT_MET
       6. none accepted                             ``not_established``, furthest rejection reason
+
+    Every count is of DISTINCT accepted attestations. A record presented again with the same
+    signed bytes is the same attestation and counts once, though it still appears in
+    ``findings`` once per presentation, so the result keeps one entry per presented record.
+    Counts of different finding kinds are never added together.
 
     Contradiction is evaluated on PRESENCE, not on counts. Two acceptable records that
     disagree leave the verifier unable to tell which holds, and neither is discarded in
@@ -311,6 +332,16 @@ def verify_activation(
     record type, and an SDK cannot dictate the signing convention of a record type it did not
     define. A caller using it must also declare ``accepted_attestation_record_types``, or the
     module has no stated basis for accepting the record at all.
+
+    The preimage has to cover every member the finding depends on: ``record_type``,
+    ``attestor``, ``verification_method``, ``attested_at``, ``attestor_role``,
+    ``condition_id``, ``event_type``, ``event_id``, ``assertion``, ``occurred_at`` and
+    ``not_occurred_through``. A member it leaves out is not authenticated by the signature,
+    and whoever presents the record can change it. The module cannot see which members a
+    caller's preimage covers, so this is the caller's obligation. What the module does
+    guarantee is narrower: one set of signed bytes counts once, and if it is presented with
+    members that lead to different findings, the verdict is ``CONDITION_EVIDENCE_CONFLICT``
+    rather than whichever presentation came first.
 
     Proposed. Concept source: aeoess/agent-authority-lifecycle, invariant candidates CAND-04
     and CAND-13 (activation half) and BROAD-L7. Not required by draft-pidlisnyi-aps-03.
@@ -379,6 +410,11 @@ def verify_activation(
         "not_occurred_through_action": 0,
     }
 
+    # Each distinct set of signed bytes, with the finding its first presentation gave. The same
+    # bytes giving a different finding later means members outside the signature changed the
+    # finding, and that is treated as a conflict, so the verdict does not depend on order.
+    counted: dict[bytes, str] = {}
+    signed_content_disagrees = False
     for attestation in presented:
         if not isinstance(attestation, dict):
             raise ActivationError("ATTESTATION_MALFORMED", "an attestation is not a mapping")
@@ -386,7 +422,7 @@ def verify_activation(
         attestation_id = raw_id if isinstance(raw_id, str) else ""
         raw_attestor = attestation.get("attestor")
         attestor = raw_attestor if isinstance(raw_attestor, str) else ""
-        ok, outcome = _classify(
+        ok, outcome, identity = _classify(
             attestation,
             validated,
             action_ms,
@@ -396,7 +432,12 @@ def verify_activation(
             accepted_attestation_record_types,
         )
         if ok:
-            counts[outcome] += 1
+            first = counted.get(identity)
+            if first is None:
+                counted[identity] = outcome
+                counts[outcome] += 1
+            elif first != outcome:
+                signed_content_disagrees = True
             findings.append(
                 ActivationFinding(
                     attestation_id=attestation_id, attestor=attestor, finding=outcome
@@ -420,7 +461,9 @@ def verify_activation(
 
     threshold = validated["threshold"]
 
-    if counts["occurred_by_action"] > 0 and counts["not_occurred_through_action"] > 0:
+    if signed_content_disagrees or (
+        counts["occurred_by_action"] > 0 and counts["not_occurred_through_action"] > 0
+    ):
         return result(_not_established_for("CONDITION_EVIDENCE_CONFLICT"))
     if counts["occurred_by_action"] >= threshold:
         return result(lifecycle_state(verdict="valid", reason_code="ACTIVATION_ESTABLISHED"))
