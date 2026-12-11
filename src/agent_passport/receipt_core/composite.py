@@ -94,10 +94,9 @@ def verify_receipt_with_decision_v1(
          with the result the receipt itself carries and signs.
       6. `predecessor_not_bound`  OPTIONAL and off by default. Only when the caller opts in,
          the stage continuity binding for an action-result or policy-decision record, delegated to
-         verify_receipt_predecessor_v1. This is OPT-IN HARDENING: the draft STATES that prev
-         is the consumed policy-decision receipt_id (lines 1104-1105) and lists prev
-         validation among a verifier's checks (line 1219) without a BCP 14 keyword on
-         either, so it is not required of a verifier and is not enabled unless asked for.
+         verify_receipt_predecessor_v1. The SDK runs it only on request. Section 7.6 of
+         draft-pidlisnyi-aps-05 and -06 requires stage continuity, so a composite result
+         without this stage does not establish that requirement.
 
          THE OPT-IN IS PASSING THE `predecessor` ARGUMENT, not the value it carries. The
          TypeScript reference reads own-property presence on its options object; this port
@@ -243,7 +242,7 @@ def verify_receipt_with_decision_v1(
         return {**bound, "decision_output_bound": False}
     decision_output_bound = True if is_policy_decision else "not_applicable"
 
-    # Stage 6: the section 5.3.3 prev binding, only when the caller opted in.
+    # Stage 6: the section 7.6 stage continuity binding, only when the caller asked for it.
     #
     # The opt-in is that the argument was passed, deliberately not its truthiness and not a
     # value test. A caller writing `predecessor=store.get(receipt["prev"])` has asked for the

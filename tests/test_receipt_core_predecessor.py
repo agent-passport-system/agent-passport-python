@@ -498,3 +498,23 @@ def test_composite_a_malformed_predecessor_value_makes_the_composite_invalid():
     assert result["predecessor_bound"] is False
     assert "predecessor_not_bound" in result["errors"]
     assert "predecessor_malformed" in result["errors"]
+
+
+def test_stage_continuity_through_the_composite_member_mismatches_invalid_defaults_unchanged():
+    chain = mint_chain()
+    pd, decision = chain["policy_decision"], chain["decision"]
+    ok = verify_receipt_with_decision_v1(result_after(pd), decision, resolve_key, boundary_identity=BOUNDARY, predecessor=pd)
+    assert ok["status"] == "valid"
+    assert ok["predecessor_bound"] is True
+    for member, value, code in (
+        ("subject_agent", "did:example:other-agent", "predecessor_subject_agent_mismatch"),
+        ("delegation_ref", "sha256:" + hx("e"), "predecessor_delegation_ref_mismatch"),
+    ):
+        r = verify_receipt_with_decision_v1(result_after(pd, **{member: value}), decision, resolve_key,
+                                            boundary_identity=BOUNDARY, predecessor=pd)
+        assert r["status"] == "invalid", member
+        assert r["predecessor_bound"] is False, member
+        assert code in r["errors"], member
+    assert verify_receipt_with_decision_v1(pd, decision, resolve_key, boundary_identity=BOUNDARY)["predecessor_bound"] == "not_checked"
+    assert verify_receipt_with_decision_v1(result_after(pd), decision, resolve_key, boundary_identity=BOUNDARY)["predecessor_bound"] == "not_checked"
+    assert verify_receipt_with_decision_v1(pd, decision, resolve_key, boundary_identity=BOUNDARY, predecessor=chain["intent"])["predecessor_bound"] is True
