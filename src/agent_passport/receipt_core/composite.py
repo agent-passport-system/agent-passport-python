@@ -93,7 +93,7 @@ def verify_receipt_with_decision_v1(
          decision_ref commits to a digest of the output, and nothing compared that output
          with the result the receipt itself carries and signs.
       6. `predecessor_not_bound`  OPTIONAL and off by default. Only when the caller opts in,
-         the section 5.3.3 prev binding for an action-result record, delegated unchanged to
+         the stage continuity binding for an action-result or policy-decision record, delegated to
          verify_receipt_predecessor_v1. This is OPT-IN HARDENING: the draft STATES that prev
          is the consumed policy-decision receipt_id (lines 1104-1105) and lists prev
          validation among a verifier's checks (line 1219) without a BCP 14 keyword on

@@ -218,23 +218,100 @@ def test_a_decision_ref_that_differs_from_the_predecessor_does_not_bind():
     assert result["recomputed_predecessor_receipt_id"] == chain["policy_decision"]["receipt_id"]
 
 
-def test_a_record_that_is_not_an_action_result_is_not_applicable():
-    # Including the policy-decision to action-intent link of section 5.3.2 line 1072, which is
-    # out of scope for this primitive. not_applicable is not a pass.
+def test_an_action_intent_record_has_no_predecessor_rule_and_is_not_applicable():
     chain = mint_chain()
-    for subject, name in ((chain["intent"], "action-intent"), (chain["policy_decision"], "policy-decision")):
-        result = verify_receipt_predecessor_v1(subject, chain["intent"])
-        assert result["status"] == "not_applicable", name
-        assert result["bound"] is False, f"{name}: not_applicable is never a pass"
-        assert result["failure"] is None
-    # The policy-decision record's own prev really does name the intent, and this primitive
-    # still declines to judge it.
-    assert chain["policy_decision"]["prev"] == chain["intent"]["receipt_id"]
-    assert verify_receipt_predecessor_v1(chain["policy_decision"], chain["intent"])["bound"] is False
+    result = verify_receipt_predecessor_v1(chain["intent"], chain["intent"])
+    assert result["status"] == "not_applicable"
+    assert result["bound"] is False, "not_applicable is never a pass"
+    assert result["failure"] is None
     # A malformed predecessor is refused for an action-result subject, so the type dispatch
     # above is what produced not_applicable rather than a lenient structural check.
     malformed = {**chain["policy_decision"], "issued_at": "nope"}
     assert verify_receipt_predecessor_v1(chain["action_result"], malformed)["failure"] == "predecessor_malformed"
+
+
+# draft-pidlisnyi-aps-06 section 7.6, step 9. Each record below is signed by the boundary and
+# links to its predecessor by recomputed receipt_id, so only the stage continuity rule can
+# refuse it.
+def result_after(prev, **changes):
+    fields = {
+        "profile": "aps-receipt-v1",
+        "receipt_type": "aps:action-result:v1",
+        "issuer": BOUNDARY,
+        "subject_agent": AGENT,
+        "action_ref": ACTION_REF,
+        "delegation_ref": DELEGATION_REF,
+        "decision_ref": prev["decision_ref"],
+        "prev": prev["receipt_id"],
+        "issued_at": RESULT_AT,
+        "evidence_refs": [],
+        "result": {"profile": "aps-action-result-v1", "status": "succeeded", "effect_ref": hx("f"), "error_code": None},
+    }
+    fields.update(changes)
+    return sign_as(BOUNDARY, fields)
+
+
+def test_stage_continuity_an_action_result_that_differs_in_a_bound_member_does_not_bind():
+    chain = mint_chain()
+    pd = chain["policy_decision"]
+    for member, value, code in (
+        ("subject_agent", "did:example:other-agent", "predecessor_subject_agent_mismatch"),
+        ("action_ref", hx("d"), "predecessor_action_ref_mismatch"),
+        ("delegation_ref", "sha256:" + hx("e"), "predecessor_delegation_ref_mismatch"),
+    ):
+        r = verify_receipt_predecessor_v1(result_after(pd, **{member: value}), pd)
+        assert r["status"] == "invalid", member
+        assert r["failure"] == code, member
+        assert r["recomputed_predecessor_receipt_id"] == pd["receipt_id"], member
+
+
+def test_stage_continuity_an_action_result_whose_predecessor_is_a_deny_does_not_bind():
+    chain = mint_chain()
+    deny_evidence = {**decision_evidence(), "decision_output": decision_output(None, "deny")}
+    deny_ref = build_decision_ref_v1(action_ref=ACTION_REF, **deny_evidence)["decision_ref"]
+    deny = sign_as(BOUNDARY, {
+        "profile": "aps-receipt-v1", "receipt_type": "aps:policy-decision:v1", "issuer": BOUNDARY,
+        "subject_agent": AGENT, "action_ref": ACTION_REF, "delegation_ref": DELEGATION_REF,
+        "decision_ref": deny_ref, "prev": chain["intent"]["receipt_id"], "issued_at": DECISION_AT,
+        "evidence_refs": [], "result": deny_evidence["decision_output"],
+    })
+    r = verify_receipt_predecessor_v1(result_after(deny), deny)
+    assert r["status"] == "invalid"
+    assert r["failure"] == "predecessor_is_deny"
+    c = verify_receipt_with_decision_v1(result_after(deny), deny_evidence, resolve_key,
+                                        boundary_identity=BOUNDARY, predecessor=deny)
+    assert c["status"] == "invalid"
+    assert c["predecessor_bound"] is False
+    assert "predecessor_is_deny" in c["errors"]
+
+
+def test_stage_continuity_a_policy_decision_binds_to_the_action_intent_it_names():
+    chain = mint_chain()
+    r = verify_receipt_predecessor_v1(chain["policy_decision"], chain["intent"])
+    assert r["status"] == "valid"
+    assert r["recomputed_predecessor_receipt_id"] == chain["intent"]["receipt_id"]
+    wrong = verify_receipt_predecessor_v1(chain["policy_decision"], chain["action_result"])
+    assert wrong["failure"] == "predecessor_not_action_intent"
+    missing = verify_receipt_predecessor_v1(chain["policy_decision"], None)
+    assert missing["status"] == "indeterminate"
+    assert missing["failure"] == "predecessor_not_supplied"
+
+
+def test_stage_continuity_a_policy_decision_that_differs_from_its_intent_does_not_bind():
+    chain = mint_chain()
+
+    def decision_after(**changes):
+        fields = {
+            "profile": "aps-receipt-v1", "receipt_type": "aps:policy-decision:v1", "issuer": BOUNDARY,
+            "subject_agent": AGENT, "action_ref": ACTION_REF, "delegation_ref": DELEGATION_REF,
+            "decision_ref": chain["decision_ref"], "prev": chain["intent"]["receipt_id"],
+            "issued_at": DECISION_AT, "evidence_refs": [], "result": decision_evidence()["decision_output"],
+        }
+        fields.update(changes)
+        return sign_as(BOUNDARY, fields)
+
+    assert verify_receipt_predecessor_v1(decision_after(subject_agent="did:example:other-agent"), chain["intent"])["failure"] == "predecessor_subject_agent_mismatch"
+    assert verify_receipt_predecessor_v1(decision_after(delegation_ref="sha256:" + hx("e")), chain["intent"])["failure"] == "predecessor_delegation_ref_mismatch"
 
 
 def test_a_predecessor_that_is_not_an_object_at_all_is_malformed_not_a_raise():
@@ -315,14 +392,14 @@ def test_composite_a_wrong_predecessor_is_invalid_the_right_one_is_valid():
     assert wrong["decision_ref_present"] is True
     assert wrong["decision_ref_bound"] is True
 
-    # A predecessor supplied for a policy-decision record: the axis does not apply, and that
-    # does not make the composite fail.
-    not_applicable = verify_receipt_with_decision_v1(
+    # A policy-decision record with its action-intent supplied: section 7.6 step 9 applies to
+    # the policy-decision stage too, so the axis is checked and binds.
+    decision_bound = verify_receipt_with_decision_v1(
         chain["policy_decision"], decision, resolve_key,
         boundary_identity=BOUNDARY, predecessor=chain["intent"],
     )
-    assert not_applicable["valid"] is True
-    assert not_applicable["predecessor_bound"] == "not_applicable"
+    assert decision_bound["valid"] is True
+    assert decision_bound["predecessor_bound"] is True
 
 
 def test_composite_the_opt_in_is_the_argument_not_the_value_it_holds():
@@ -366,14 +443,14 @@ def test_composite_the_opt_in_is_the_argument_not_the_value_it_holds():
         chain["action_result"], decision, resolve_key, **carried
     )["predecessor_bound"] == "not_established"
 
-    # A record that is not an action-result reports not_applicable whatever the argument
-    # holds: no rule this axis knows applies to it, so nothing was asked that could fail.
+    # A policy-decision record has a predecessor rule too (section 7.6 step 9), so the same
+    # presence rule applies: the argument asked for the binding and no record was in hand.
     result = verify_receipt_with_decision_v1(
         chain["policy_decision"], decision, resolve_key, boundary_identity=BOUNDARY, predecessor=None
     )
-    assert result["predecessor_bound"] == "not_applicable"
-    assert result["status"] == "valid"
-    assert result["valid"] is True
+    assert result["predecessor_bound"] == "not_established"
+    assert result["status"] == "indeterminate"
+    assert result["valid"] is False
 
 
 def test_composite_the_three_predecessor_states_are_pinned_independently():

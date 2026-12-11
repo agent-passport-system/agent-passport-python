@@ -57,8 +57,11 @@ def test_vector_file_is_self_describing() -> None:
 def test_every_predecessor_state_is_represented() -> None:
     # A vector file that lost the not_established or the decided-boolean cases would still
     # pass every case below while establishing nothing about the axis this work adds.
+    # not_applicable is absent since the stage continuity fix: the vector records are
+    # policy-decision and action-result records, and both stages now have a predecessor rule.
+    # The action-intent case is pinned in test_receipt_core_predecessor.py.
     states = {case["expected"]["predecessor_bound"] for case in CASES}
-    assert states == {"not_checked", "not_applicable", "not_established", True, False}
+    assert states == {"not_checked", "not_established", True, False}
     statuses = {case["expected"]["status"] for case in CASES}
     assert statuses == {"valid", "invalid", "indeterminate"}
 

@@ -22,6 +22,11 @@ RECEIPT_PREDECESSOR_FAILURES_V1 = (
     "predecessor_receipt_id_mismatch",
     "decision_ref_absent",
     "decision_ref_mismatch",
+    "predecessor_not_action_intent",
+    "predecessor_is_deny",
+    "predecessor_subject_agent_mismatch",
+    "predecessor_action_ref_mismatch",
+    "predecessor_delegation_ref_mismatch",
 )
 
 
@@ -55,11 +60,15 @@ def verify_receipt_predecessor_v1(receipt, predecessor=None) -> dict:
     record at all, and nothing establishes that the decision in hand is the one the result
     claims to follow.
 
-    SCOPE. Action-result records only. The policy-decision to action-intent link of section
-    5.3.2 line 1072 ("prev is the receipt_id of the action-intent record") is deliberately
-    OUT OF SCOPE here: it is a separate pairing with its own operand and its own expected
-    predecessor type, and nothing in this function generalises to it. A record of any other
-    receipt_type returns `not_applicable`, which is not a pass.
+    SCOPE, from draft-pidlisnyi-aps-05 and unchanged in -06 section 7.6 step 9. The rule
+    applies to an action-result record, whose predecessor is a policy-decision, and to a
+    policy-decision record, whose predecessor is an action-intent. An action-intent has no
+    predecessor and returns `not_applicable`, which is not a pass. For both stages the
+    subject_agent, action_ref and delegation_ref must equal the predecessor's, each refused
+    under its own `predecessor_*_mismatch` code. For an action-result the predecessor must
+    not be a deny (`predecessor_is_deny`), because a deny is terminal and never the consumed
+    decision, and decision_ref must equal the predecessor's. Releases before this change
+    checked the action-result stage only and compared receipt_id and decision_ref alone.
 
     The checks, in order, each with its own code:
 
@@ -109,8 +118,11 @@ def verify_receipt_predecessor_v1(receipt, predecessor=None) -> dict:
     # receipt that never passed validate_receipt_v1, and a direct member access on a
     # non-mapping would raise where a defined result is required.
     receipt_type = receipt.get("receipt_type") if isinstance(receipt, dict) else None
-    if receipt_type != "aps:action-result:v1":
+    if receipt_type not in ("aps:action-result:v1", "aps:policy-decision:v1"):
         return _result("not_applicable", None, None)
+    is_result = receipt_type == "aps:action-result:v1"
+    expected_type = "aps:policy-decision:v1" if is_result else "aps:action-intent:v1"
+    stage_name = "action-result" if is_result else "policy-decision"
 
     if predecessor is None:
         return _result(
@@ -124,16 +136,16 @@ def verify_receipt_predecessor_v1(receipt, predecessor=None) -> dict:
     except (TypeError, ValueError) as exc:
         return _result("invalid", "predecessor_malformed", str(exc))
 
-    if predecessor["receipt_type"] != "aps:policy-decision:v1":
+    if predecessor["receipt_type"] != expected_type:
         return _result(
             "invalid",
-            "predecessor_not_policy_decision",
-            f"predecessor receipt_type is {predecessor['receipt_type']}, not aps:policy-decision:v1",
+            "predecessor_not_policy_decision" if is_result else "predecessor_not_action_intent",
+            f"predecessor receipt_type is {predecessor['receipt_type']}, not {expected_type}",
         )
 
     prev = receipt.get("prev")
     if not isinstance(prev, str):
-        return _result("invalid", "prev_absent", "the action-result record carries no prev to compare")
+        return _result("invalid", "prev_absent", f"the {stage_name} record carries no prev to compare")
 
     recomputed = compute_receipt_id_v1(predecessor)
     if recomputed != prev:
@@ -143,6 +155,35 @@ def verify_receipt_predecessor_v1(receipt, predecessor=None) -> dict:
             f"prev {prev} does not name the predecessor, whose body recomputes to {recomputed}",
             recomputed,
         )
+
+    # draft-pidlisnyi-aps-06 section 7.6, step 9: a deny record is terminal and is never the
+    # consumed decision, so an action-result that follows one is invalid on this axis.
+    predecessor_result = predecessor.get("result")
+    if is_result and isinstance(predecessor_result, dict) and predecessor_result.get("verdict") == "deny":
+        return _result(
+            "invalid",
+            "predecessor_is_deny",
+            "the predecessor is a policy-decision with verdict deny, which is terminal and never admits an action",
+            recomputed,
+        )
+
+    # Section 7.6, step 9: subject_agent, action_ref and delegation_ref equal those of the
+    # predecessor, for an action-result and for a policy-decision alike.
+    for member, code in (
+        ("subject_agent", "predecessor_subject_agent_mismatch"),
+        ("action_ref", "predecessor_action_ref_mismatch"),
+        ("delegation_ref", "predecessor_delegation_ref_mismatch"),
+    ):
+        if receipt.get(member) != predecessor.get(member):
+            return _result(
+                "invalid",
+                code,
+                f"{member} {receipt.get(member)} does not equal the predecessor {member} {predecessor.get(member)}",
+                recomputed,
+            )
+
+    if not is_result:
+        return _result("valid", None, None, recomputed)
 
     decision_ref = receipt.get("decision_ref")
     if not isinstance(decision_ref, str):

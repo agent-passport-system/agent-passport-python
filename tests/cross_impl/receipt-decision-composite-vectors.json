@@ -3,7 +3,7 @@
   "draft": "draft-pidlisnyi-aps-03 sections 5.3.3, 5.4 and 5.6",
   "generated_from": {
     "repository": "agent-passport-system",
-    "commit": "c3789d4df8cf971d3dc3ad79616eb0a087ec7912"
+    "commit": "a8b6bf84992c9a99727f5c7f108ff4817a275c14"
   },
   "records_from": {
     "suite": "aps-conformance-suite",
@@ -9583,8 +9583,8 @@
         }
       },
       "expected": {
-        "valid": true,
-        "status": "valid",
+        "valid": false,
+        "status": "invalid",
         "receipt": {
           "valid": true,
           "status": "valid",
@@ -9618,9 +9618,12 @@
         "decision_ref_present": true,
         "decision_ref_bound": true,
         "decision_output_bound": "not_applicable",
-        "temporal_relation_valid": "not_applicable",
-        "predecessor_bound": true,
-        "errors": []
+        "temporal_relation_valid": false,
+        "predecessor_bound": false,
+        "errors": [
+          "predecessor_not_bound",
+          "predecessor_subject_agent_mismatch"
+        ]
       }
     },
     {
@@ -12186,8 +12189,8 @@
         }
       },
       "expected": {
-        "valid": true,
-        "status": "valid",
+        "valid": false,
+        "status": "indeterminate",
         "receipt": {
           "valid": true,
           "status": "valid",
@@ -12222,8 +12225,10 @@
         "decision_ref_bound": true,
         "decision_output_bound": true,
         "temporal_relation_valid": true,
-        "predecessor_bound": "not_applicable",
-        "errors": []
+        "predecessor_bound": "not_established",
+        "errors": [
+          "predecessor_not_supplied"
+        ]
       }
     },
     {
@@ -12294,8 +12299,8 @@
         }
       },
       "expected": {
-        "valid": true,
-        "status": "valid",
+        "valid": false,
+        "status": "indeterminate",
         "receipt": {
           "valid": true,
           "status": "valid",
@@ -12330,8 +12335,10 @@
         "decision_ref_bound": true,
         "decision_output_bound": true,
         "temporal_relation_valid": true,
-        "predecessor_bound": "not_applicable",
-        "errors": []
+        "predecessor_bound": "not_established",
+        "errors": [
+          "predecessor_not_supplied"
+        ]
       }
     },
     {
@@ -12402,8 +12409,8 @@
         }
       },
       "expected": {
-        "valid": true,
-        "status": "valid",
+        "valid": false,
+        "status": "invalid",
         "receipt": {
           "valid": true,
           "status": "valid",
@@ -12437,9 +12444,12 @@
         "decision_ref_present": true,
         "decision_ref_bound": true,
         "decision_output_bound": true,
-        "temporal_relation_valid": true,
-        "predecessor_bound": "not_applicable",
-        "errors": []
+        "temporal_relation_valid": false,
+        "predecessor_bound": false,
+        "errors": [
+          "predecessor_not_bound",
+          "predecessor_malformed"
+        ]
       }
     },
     {
@@ -12510,8 +12520,8 @@
         }
       },
       "expected": {
-        "valid": true,
-        "status": "valid",
+        "valid": false,
+        "status": "invalid",
         "receipt": {
           "valid": true,
           "status": "valid",
@@ -12545,9 +12555,12 @@
         "decision_ref_present": true,
         "decision_ref_bound": true,
         "decision_output_bound": true,
-        "temporal_relation_valid": true,
-        "predecessor_bound": "not_applicable",
-        "errors": []
+        "temporal_relation_valid": false,
+        "predecessor_bound": false,
+        "errors": [
+          "predecessor_not_bound",
+          "predecessor_malformed"
+        ]
       }
     },
     {
@@ -12676,7 +12689,7 @@
         "decision_ref_bound": true,
         "decision_output_bound": true,
         "temporal_relation_valid": true,
-        "predecessor_bound": "not_applicable",
+        "predecessor_bound": true,
         "errors": []
       }
     },
@@ -12775,8 +12788,8 @@
         }
       },
       "expected": {
-        "valid": true,
-        "status": "valid",
+        "valid": false,
+        "status": "invalid",
         "receipt": {
           "valid": true,
           "status": "valid",
@@ -12810,9 +12823,12 @@
         "decision_ref_present": true,
         "decision_ref_bound": true,
         "decision_output_bound": true,
-        "temporal_relation_valid": true,
-        "predecessor_bound": "not_applicable",
-        "errors": []
+        "temporal_relation_valid": false,
+        "predecessor_bound": false,
+        "errors": [
+          "predecessor_not_bound",
+          "predecessor_not_action_intent"
+        ]
       }
     },
     {
@@ -12991,8 +13007,8 @@
         }
       },
       "expected": {
-        "valid": true,
-        "status": "valid",
+        "valid": false,
+        "status": "indeterminate",
         "receipt": {
           "valid": true,
           "status": "valid",
@@ -13027,8 +13043,10 @@
         "decision_ref_bound": true,
         "decision_output_bound": true,
         "temporal_relation_valid": true,
-        "predecessor_bound": "not_applicable",
-        "errors": []
+        "predecessor_bound": "not_established",
+        "errors": [
+          "predecessor_not_supplied"
+        ]
       }
     },
     {
@@ -13099,8 +13117,8 @@
         }
       },
       "expected": {
-        "valid": true,
-        "status": "valid",
+        "valid": false,
+        "status": "indeterminate",
         "receipt": {
           "valid": true,
           "status": "valid",
@@ -13135,8 +13153,10 @@
         "decision_ref_bound": true,
         "decision_output_bound": true,
         "temporal_relation_valid": true,
-        "predecessor_bound": "not_applicable",
-        "errors": []
+        "predecessor_bound": "not_established",
+        "errors": [
+          "predecessor_not_supplied"
+        ]
       }
     },
     {
@@ -13207,8 +13227,8 @@
         }
       },
       "expected": {
-        "valid": true,
-        "status": "valid",
+        "valid": false,
+        "status": "invalid",
         "receipt": {
           "valid": true,
           "status": "valid",
@@ -13242,9 +13262,12 @@
         "decision_ref_present": true,
         "decision_ref_bound": true,
         "decision_output_bound": true,
-        "temporal_relation_valid": true,
-        "predecessor_bound": "not_applicable",
-        "errors": []
+        "temporal_relation_valid": false,
+        "predecessor_bound": false,
+        "errors": [
+          "predecessor_not_bound",
+          "predecessor_malformed"
+        ]
       }
     },
     {
@@ -13315,8 +13338,8 @@
         }
       },
       "expected": {
-        "valid": true,
-        "status": "valid",
+        "valid": false,
+        "status": "invalid",
         "receipt": {
           "valid": true,
           "status": "valid",
@@ -13350,9 +13373,12 @@
         "decision_ref_present": true,
         "decision_ref_bound": true,
         "decision_output_bound": true,
-        "temporal_relation_valid": true,
-        "predecessor_bound": "not_applicable",
-        "errors": []
+        "temporal_relation_valid": false,
+        "predecessor_bound": false,
+        "errors": [
+          "predecessor_not_bound",
+          "predecessor_malformed"
+        ]
       }
     },
     {
@@ -13481,7 +13507,7 @@
         "decision_ref_bound": true,
         "decision_output_bound": true,
         "temporal_relation_valid": true,
-        "predecessor_bound": "not_applicable",
+        "predecessor_bound": true,
         "errors": []
       }
     },
@@ -13580,8 +13606,8 @@
         }
       },
       "expected": {
-        "valid": true,
-        "status": "valid",
+        "valid": false,
+        "status": "invalid",
         "receipt": {
           "valid": true,
           "status": "valid",
@@ -13615,9 +13641,12 @@
         "decision_ref_present": true,
         "decision_ref_bound": true,
         "decision_output_bound": true,
-        "temporal_relation_valid": true,
-        "predecessor_bound": "not_applicable",
-        "errors": []
+        "temporal_relation_valid": false,
+        "predecessor_bound": false,
+        "errors": [
+          "predecessor_not_bound",
+          "predecessor_not_action_intent"
+        ]
       }
     },
     {
