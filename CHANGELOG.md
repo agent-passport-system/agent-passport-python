@@ -13,6 +13,11 @@
 - A policy-decision record verified with a `predecessor` argument is now checked against the action-intent it names under the same rule, and a predecessor of another stage is refused with `predecessor_not_action_intent`. Earlier releases reported `not_applicable` for it. A policy-decision verified with `predecessor=None` now reports `not_established` and an `indeterminate` composite, as an action-result already did.
 - This correction does not make the composite verifier conform to every requirement of section 7.6. It takes no action input, no authority chain and no actor relation, does not report approval consumption, and does not verify the predecessor's own signatures.
 
+### Fixed
+
+- `verify_activation` counts a repeated attestation once toward the threshold. Releases through 5.0.0 counted every presented record that passed the checks, so one signed attestation presented twice met a threshold of two. Two records are the same attestation when they carry the same signed bytes, which is the wording of draft-pidlisnyi-aps-05 section 8.3.1. Under a caller's preimage function that leaves decision members out of the signed bytes, one set of signed bytes that gives two different findings is now `CONDITION_EVIDENCE_CONFLICT` in either presentation order.
+- `InMemoryAuthorityRevocationStore` keeps a deep copy of an accepted revocation record and returns deep copies from `get()` and the insertion result, so a reference the caller still holds can no longer change accepted evidence. First-wins acceptance, serialized bytes, signatures and resolver behavior are unchanged.
+
 ### Added
 
 - `FrozenMapping`, the read-only mapping type of verified records, is exported from the package root and from `agent_passport.v2.authority_delegation`.
