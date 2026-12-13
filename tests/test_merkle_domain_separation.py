@@ -101,3 +101,104 @@ def test_empty_proof_rejected_unless_single_leaf():
     forged = {"receiptHash": multi_root, "root": multi_root, "proof": [], "index": 0}
     assert not verify_merkle_proof(forged)
     assert not verify_merkle_proof_against_root(forged, multi_root)
+
+
+# ── Merkle proof index semantics (characterization of the current contract) ──
+# "index" is the first matching position in the generator's sorted leaf array.
+# Neither verifier reads it, and verify_merkle_proof checks membership against
+# the root supplied in the proof. These tests pin that behaviour. They do not establish
+# authenticated positional membership. Known-answer roots are the values the
+# TypeScript SDK (main de61088) produces for the same inputs.
+
+import copy
+
+D = "d" * 64
+
+
+def test_index_normal_proof_verifies():
+    proof = get_merkle_proof([A, B, C, D], B)
+    assert proof["index"] == 1
+    assert verify_merkle_proof(proof) is True
+
+
+def test_index_change_does_not_change_membership_result():
+    from agent_passport import verify_merkle_proof_against_root
+
+    root = build_merkle_root([A, B, C, D])
+    proof = get_merkle_proof([A, B, C, D], B)
+    for other in (0, 2, 3, 99):
+        changed = copy.deepcopy(proof)
+        changed["index"] = other
+        assert verify_merkle_proof(changed) is True
+        assert verify_merkle_proof_against_root(changed, root) is True
+    assert proof["index"] == 1
+
+
+def test_index_odd_promoted_leaf():
+    from agent_passport import verify_merkle_proof_against_root
+
+    root = build_merkle_root([A, B, C])
+    proof = get_merkle_proof([A, B, C], C)
+    assert proof["index"] == 2
+    assert len(proof["proof"]) == 1
+    assert verify_merkle_proof(proof) is True
+    for other in (0, 1, 7):
+        changed = copy.deepcopy(proof)
+        changed["index"] = other
+        assert verify_merkle_proof(changed) is True
+        assert verify_merkle_proof_against_root(changed, root) is True
+
+
+def test_index_duplicate_hashes_report_first_sorted_position():
+    proof = get_merkle_proof([A, B, B, C], B)
+    assert proof["index"] == 1
+    assert verify_merkle_proof(proof) is True
+    assert get_merkle_proof([C, B, A, B], B) == proof
+
+
+def test_index_single_leaf_empty_path():
+    from agent_passport import verify_merkle_proof_against_root
+
+    proof = get_merkle_proof([A], A)
+    assert proof["proof"] == []
+    assert proof["index"] == 0
+    assert proof["root"] == build_merkle_root([A])
+    assert verify_merkle_proof(proof) is True
+    assert verify_merkle_proof_against_root(proof, build_merkle_root([A])) is True
+    # Empty path is rejected against a multi-leaf trusted root.
+    assert verify_merkle_proof_against_root(proof, build_merkle_root([A, B])) is False
+    changed = copy.deepcopy(proof)
+    changed["index"] = 5
+    assert verify_merkle_proof(changed) is True
+
+
+def test_index_negative_controls_and_trusted_root():
+    from agent_passport import verify_merkle_proof_against_root
+
+    proof = get_merkle_proof([A, B, C, D], B)
+    flipped = copy.deepcopy(proof)
+    flipped["proof"][0]["position"] = "left" if flipped["proof"][0]["position"] == "right" else "right"
+    assert verify_merkle_proof(flipped) is False
+    tampered = copy.deepcopy(proof)
+    tampered["receiptHash"] = C
+    assert verify_merkle_proof(tampered) is False
+    # Proof from another tree verifies against its own embedded root, but not
+    # against the independently established root of the committed tree.
+    other = get_merkle_proof([A, B, D], B)
+    committed = build_merkle_root([A, B, C])
+    assert verify_merkle_proof(other) is True
+    assert verify_merkle_proof_against_root(other, committed) is False
+
+
+def test_index_historical_roots_unchanged():
+    assert build_merkle_root([]) == "2e1cfa82b035c26cbbbdae632cea070514eb8b773f616aaeaf668e2f0be8f10d"
+    assert build_merkle_root([A]) == "88df0645999a1bc9dec19086e862403750a069436d7ecf7775256f78279b3fcb"
+    assert build_merkle_root([A, B]) == "0213bc5332c31aab3d5a53644449e5b54d6f74acfb722a8f9eaea7c248cb8d95"
+    assert build_merkle_root([A, B, C]) == "5cc9a9352350c5a30daf9d4472af4e25dbd38ec249c9ca79dc27689580a43ee6"
+    assert build_merkle_root([A, B, B, C]) == "f5f00d02ecbcf3caa4c089e3b40d0871e49157e139c88f9b55d8396a3cbbd5e4"
+    assert get_merkle_proof([A, B, C], C) == {
+        "receiptHash": C,
+        "root": "5cc9a9352350c5a30daf9d4472af4e25dbd38ec249c9ca79dc27689580a43ee6",
+        "proof": [{"hash": "0213bc5332c31aab3d5a53644449e5b54d6f74acfb722a8f9eaea7c248cb8d95", "position": "left"}],
+        "index": 2,
+    }

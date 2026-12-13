@@ -168,6 +168,12 @@ def get_merkle_proof(
     node at that level. A single-leaf tree yields an empty proof whose root
     is the domain-separated leaf hash.
 
+    The returned "index" is the position of the first matching receipt hash
+    in the generator's sorted leaf array (duplicates are preserved, so a
+    repeated hash reports its first sorted position). It is informational
+    metadata, not a position authenticated by verify_merkle_proof or
+    verify_merkle_proof_against_root. Neither verifier reads it.
+
     Args:
         receipt_hashes: All receipt hashes in the tree.
         target_hash: The hash to prove inclusion of.
@@ -216,6 +222,11 @@ def verify_merkle_proof(proof: dict) -> bool:
     an independently trusted root should use
     verify_merkle_proof_against_root().
 
+    Recomputes the membership path and compares it with proof["root"]. Does
+    not authenticate the reported leaf index or establish that the embedded
+    root is trusted. Callers requiring membership in a committed tree must
+    independently establish the expected root.
+
     Args:
         proof: MerkleProof dict from get_merkle_proof().
 
@@ -230,6 +241,9 @@ def verify_merkle_proof(proof: dict) -> bool:
 def verify_merkle_proof_against_root(proof: dict, trusted_root: str) -> bool:
     """Recompute the root from the proof and compare it against a
     caller-supplied trusted root, ignoring the proof's embedded root field.
+
+    Checks membership against the caller's trusted root. It does not
+    authenticate proof["index"], which is informational and never read here.
 
     An empty proof path recomputes to sha256(0x00 || leaf), so it is
     accepted only for the single-leaf tree whose committed root IS that
