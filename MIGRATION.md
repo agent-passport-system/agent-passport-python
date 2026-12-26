@@ -1,3 +1,23 @@
+# 5.0.2: Changes to task unit validation
+
+`validate_task_unit` needs no new argument, and refuses more. It now checks who signed each record, that
+submitters were assigned to the role, and that all records belong to the same task.
+
+- A unit with evidence and no assignment is refused. Assign the agent first with `assign_task`.
+- Every record needs its required top-level fields, role names have to be text, and a review needs a numeric
+  score and threshold. A missing list of records still counts as an empty one.
+- `get_task_status` still reads what the records say and verifies nothing. Call `validate_task_unit` first.
+- The operator is whoever the brief names. Compare `unit["brief"]["createdBy"]` with the operator you accept.
+- This is not a full schema check. The contents of `metadata` and `metrics`, and the type of fields the check
+  only carries, are what the signer wrote.
+- A malformed unit is reported as invalid instead of raising. Code that caught `KeyError` can read `errors`.
+
+In compatibility testing, a complete task unit was generated with each of the 42 previously published PyPI
+versions that provide the task API. The units from the 34 versions 0.10.0 to 5.0.1 passed the new validator.
+The units from the 8 versions 0.3.0 to 0.9.0 failed on the completion signature, and 5.0.1 refuses those too.
+
+Review earlier decisions that relied on this result.
+
 # 5.0.0, verified chains for budget reservations
 
 This is a breaking API change matching the TypeScript 9.0.0 budget boundary.
