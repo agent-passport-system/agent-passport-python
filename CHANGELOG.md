@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## 5.0.2 (2026-12-26)
+
+This security release changes how `validate_task_unit` handles trust. Some units that passed in earlier versions will now be refused, because it checks additional signatures and relationships between records.
+
+Review the [migration instructions](https://github.com/agent-passport-system/agent-passport-python/blob/v5.0.2/MIGRATION.md) before upgrading.
+
+### Security
+
+- `validate_task_unit` checks the operator's signature on assignments and handoffs, the agent's acceptance signature, that evidence and deliverables come from the agent assigned to that role, that reviews are the operator's, that every record belongs to the task, and that each id is used once. Releases 0.3.0 through 5.0.1 accepted an assignment with a forged signature and evidence from an agent nobody had assigned. A unit that holds evidence and no assignment used to pass and is now refused. The operator is whoever the brief names, so compare `brief["createdBy"]` with the operator you accept.
+
+### Fixed
+
+- `validate_task_unit` reports a malformed unit as invalid instead of raising, and refuses records without the fields it compares or the other required top-level fields. It is not a full schema check: it does not look inside evidence `metadata` or completion `metrics`, or at the type of fields it only carries. A missing list of records still counts as an empty one.
+
 ## 5.0.1 (2026-12-11)
 
 ### Security

@@ -8,6 +8,7 @@ Cross-language compatible with the TypeScript SDK.
 
 from __future__ import annotations
 
+import math
 import os
 import time
 from datetime import datetime, timezone
@@ -462,46 +463,227 @@ def get_task_status(unit: dict) -> str:
     return "draft"
 
 
-def validate_task_unit(unit: dict) -> dict:
-    """Validate the entire unit's integrity — every signature, every link."""
+def _same_key(a: object, b: object) -> bool:
+    """Hexadecimal keys verify in either letter case, so compare them in one."""
+    return isinstance(a, str) and isinstance(b, str) and a.lower() == b.lower()
+
+
+def _records(unit: dict, name: str) -> list:
+    value = unit.get(name)
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise TypeError(f"{name} is not a list")
+    return value
+
+
+def _assignment_signature_errors(a: dict, operator_public_key: str) -> list[str]:
+    """The operator's signature on an assignment and, once accepted, the agent's."""
+
+    def signed(body: dict, signature: object, key: object) -> bool:
+        try:
+            return isinstance(signature, str) and verify(canonicalize(body), signature, key)
+        except Exception:
+            return False
+
     errors: list[str] = []
+    acceptance = ("operatorSignature", "agentSignature", "acceptedAt")
+    content = {k: v for k, v in a.items() if k not in acceptance}
+    if not signed(content, a.get("operatorSignature"), operator_public_key):
+        errors.append(f"Assignment {a['assignmentId']}: invalid operator signature")
+    if a.get("acceptedAt") is not None or a.get("agentSignature") is not None:
+        body = {
+            "assignmentId": a["assignmentId"],
+            "taskId": a["taskId"],
+            "acceptedAt": a.get("acceptedAt"),
+        }
+        if not signed(body, a.get("agentSignature"), a.get("agentPublicKey")):
+            errors.append(f"Assignment {a['assignmentId']}: invalid agent acceptance signature")
+    return errors
+
+
+def validate_task_unit(unit: dict) -> dict:
+    """Validate the unit's integrity: every signature, and every link between its records.
+
+    The operator is whoever the brief names in createdBy. This does not show that
+    the named operator is one you accept, so compare brief["createdBy"] with your
+    own record before relying on the result.
+
+    A missing list of records counts as an empty one. A record that lacks a
+    required top-level field makes the unit invalid instead of raising. This is
+    not a full schema check. It does not look inside evidence metadata or
+    completion metrics, or at the type of fields it only carries.
+    """
+    try:
+        return _check_task_unit(unit)
+    except (ArithmeticError, AttributeError, LookupError, RecursionError, TypeError, ValueError) as e:
+        return {"valid": False, "errors": [f"Task unit is incomplete or malformed: {type(e).__name__}: {e}"]}
+
+
+def _unusable_fields(unit: dict) -> list[str]:
+    """Required fields that are absent, or of a type the checks below cannot compare."""
+
+    def text(v: object) -> bool:
+        return isinstance(v, str) and v != ""
+
+    def items(v: object) -> bool:
+        return isinstance(v, list)
+
+    def number(v: object) -> bool:
+        return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+    def present(v: object) -> bool:
+        return v is not None
+
+    errors: list[str] = []
+
+    def need(label: str, record: dict, usable: Any, *fields: str) -> None:
+        errors.extend(f"{label} {f} is missing or unusable" for f in fields if not usable(record.get(f)))
+
     brief = unit["brief"]
+    need("Brief", brief, text, "taskId", "createdBy")
+    need("Brief", brief, items, "roles", "deliverables", "acceptanceCriteria")
+    need("Brief", brief, present, "version", "title", "description", "createdAt", "status")
+    for i, r in enumerate(brief.get("roles") or []):
+        need(f"Brief role {i}", r, text, "role")
+    for i, s in enumerate(brief.get("deliverables") or []):
+        need(f"Brief deliverable {i}", s, text, "deliverableId", "producedBy")
+    for i, a in enumerate(_records(unit, "assignments")):
+        need(f"Assignment {i}", a, text, "assignmentId", "role", "agentPublicKey", "delegationId")
+        need(f"Assignment {i}", a, present, "agentId", "assignedAt")
+    for i, p in enumerate(_records(unit, "evidencePackets")):
+        need(f"Evidence {i}", p, text, "packetId", "role")
+        need(f"Evidence {i}", p, items, "claims")
+        need(f"Evidence {i}", p, present, "submittedAt", "metadata")
+        for j, c in enumerate(p.get("claims") or []):
+            need(f"Evidence {i} claim {j}", c, present, "claimId", "claim", "confidence")
+    for i, r in enumerate(_records(unit, "reviews")):
+        need(f"Review {i}", r, text, "reviewId", "verdict")
+        need(f"Review {i}", r, number, "score", "threshold")
+        need(f"Review {i}", r, present, "reviewedAt", "rationale")
+    for i, h in enumerate(_records(unit, "handoffs")):
+        need(f"Handoff {i}", h, text, "handoffId", "fromRole", "toRole")
+        need(f"Handoff {i}", h, present, "handoffAt")
+    for i, d in enumerate(_records(unit, "deliverables")):
+        need(f"Deliverable {i}", d, text, "deliverableId", "role")
+        need(f"Deliverable {i}", d, items, "evidencePacketIds")
+        need(f"Deliverable {i}", d, present, "submittedAt", "content", "citationCount", "gapsFlagged")
+    completion = unit.get("completion")
+    if completion is not None:
+        need("Completion", completion, items, "deliverableIds")
+        need("Completion", completion, present, "completedAt", "status", "metrics")
+    return errors
 
-    brief_result = verify_task_brief(brief)
-    errors.extend(brief_result["errors"])
 
-    for a in unit.get("assignments", []):
-        if a["taskId"] != brief["taskId"]:
-            errors.append(f"Assignment {a['assignmentId']}: taskId mismatch")
-        if not any(r["role"] == a["role"] for r in brief.get("roles", [])):
-            errors.append(f"Assignment {a['assignmentId']}: role \"{a['role']}\" not in brief")
+def _check_task_unit(unit: dict) -> dict:
+    errors = _unusable_fields(unit)
+    if errors:
+        return {"valid": False, "errors": errors}
+    brief = unit["brief"]
+    task_id, operator = brief["taskId"], brief["createdBy"]
+    assignments = _records(unit, "assignments")
+    packets = _records(unit, "evidencePackets")
+    reviews = _records(unit, "reviews")
+    handoffs = _records(unit, "handoffs")
+    deliverables = _records(unit, "deliverables")
 
-    for p in unit.get("evidencePackets", []):
-        if p["taskId"] != brief["taskId"]:
+    def holds_role(key: object, role: str) -> bool:
+        return any(a["role"] == role and _same_key(a["agentPublicKey"], key) for a in assignments)
+
+    errors.extend(verify_task_brief(brief)["errors"])
+
+    # References below are by id, so an id has to name one record.
+    for kind, field, records in (
+        ("Assignment", "assignmentId", assignments),
+        ("Evidence", "packetId", packets),
+        ("Review", "reviewId", reviews),
+        ("Handoff", "handoffId", handoffs),
+        ("Deliverable", "deliverableId", deliverables),
+    ):
+        ids = [r[field] for r in records]
+        for used in dict.fromkeys(x for x in ids if ids.count(x) > 1):
+            errors.append(f"{kind} {used}: id used more than once")
+
+    for a in assignments:
+        label = f"Assignment {a['assignmentId']}"
+        if a["taskId"] != task_id:
+            errors.append(f"{label}: taskId mismatch")
+        role = next((r for r in brief.get("roles", []) if r["role"] == a["role"]), None)
+        if role is None:
+            errors.append(f"{label}: role \"{a['role']}\" not in brief")
+        elif role.get("assignedTo") is not None and (
+            not _same_key(role["assignedTo"], a["agentPublicKey"])
+            or role.get("delegationId") != a["delegationId"]
+        ):
+            errors.append(f"{label}: does not match the brief's assignment of role \"{a['role']}\"")
+        if not _same_key(a.get("assignedBy"), operator):
+            errors.append(f"{label}: not assigned by the operator")
+        errors.extend(_assignment_signature_errors(a, operator))
+
+    for p in packets:
+        if p["taskId"] != task_id:
             errors.append(f"Evidence {p['packetId']}: taskId mismatch")
+        if not holds_role(p["submittedBy"], p["role"]):
+            errors.append(f"Evidence {p['packetId']}: submitter is not assigned role \"{p['role']}\"")
         errors.extend(verify_evidence(p)["errors"])
 
-    for r in unit.get("reviews", []):
-        if r["taskId"] != brief["taskId"]:
-            errors.append(f"Review {r['reviewId']}: taskId mismatch")
-        if not any(p["packetId"] == r["packetId"] for p in unit.get("evidencePackets", [])):
-            errors.append(f"Review {r['reviewId']}: references unknown packet {r['packetId']}")
+    for r in reviews:
+        label = f"Review {r['reviewId']}"
+        if r["taskId"] != task_id:
+            errors.append(f"{label}: taskId mismatch")
+        if not any(p["packetId"] == r["packetId"] for p in packets):
+            errors.append(f"{label}: references unknown packet {r['packetId']}")
+        if not _same_key(r["reviewedBy"], operator):
+            errors.append(f"{label}: not signed by the operator")
+        if r["verdict"] == "approve" and not r["score"] >= r["threshold"]:
+            errors.append(f"{label}: approved below its threshold")
         errors.extend(verify_review(r)["errors"])
 
-    for h in unit.get("handoffs", []):
-        rev = next((r for r in unit.get("reviews", []) if r["reviewId"] == h["reviewId"]), None)
+    for h in handoffs:
+        label = f"Handoff {h['handoffId']}"
+        if h["taskId"] != task_id:
+            errors.append(f"{label}: taskId mismatch")
+        rev = next((r for r in reviews if r["reviewId"] == h["reviewId"]), None)
         if not rev:
-            errors.append(f"Handoff {h['handoffId']}: references unknown review {h['reviewId']}")
-        elif rev["verdict"] != "approve":
-            errors.append(f"Handoff {h['handoffId']}: review not approved (verdict: {rev['verdict']})")
+            errors.append(f"{label}: references unknown review {h['reviewId']}")
+        else:
+            if rev["verdict"] != "approve":
+                errors.append(f"{label}: review not approved (verdict: {rev['verdict']})")
+            if rev["packetId"] != h["packetId"]:
+                errors.append(f"{label}: review is for another packet")
+        packet = next((p for p in packets if p["packetId"] == h["packetId"]), None)
+        if not packet:
+            errors.append(f"{label}: references unknown packet {h['packetId']}")
+        elif not _same_key(packet["submittedBy"], h["fromAgent"]) or packet["role"] != h["fromRole"]:
+            errors.append(f"{label}: sender did not submit packet {h['packetId']}")
+        if not holds_role(h["toAgent"], h["toRole"]):
+            errors.append(f"{label}: receiver is not assigned role \"{h['toRole']}\"")
+        errors.extend(f"{label}: {e}" for e in verify_handoff(h, operator)["errors"])
 
-    for d in unit.get("deliverables", []):
+    for d in deliverables:
+        label = f"Deliverable {d['deliverableId']}"
+        if d["taskId"] != task_id:
+            errors.append(f"{label}: taskId mismatch")
+        spec = next((s for s in brief.get("deliverables", []) if s["deliverableId"] == d["specId"]), None)
+        if spec is None:
+            errors.append(f"{label}: spec {d['specId']} not in brief")
+        elif spec["producedBy"] != d["role"]:
+            errors.append(f"{label}: brief assigns this to role \"{spec['producedBy']}\"")
+        if not holds_role(d["submittedBy"], d["role"]):
+            errors.append(f"{label}: submitter is not assigned role \"{d['role']}\"")
         errors.extend(verify_deliverable(d)["errors"])
         for pid in d.get("evidencePacketIds", []):
-            if not any(p["packetId"] == pid for p in unit.get("evidencePackets", [])):
-                errors.append(f"Deliverable {d['deliverableId']}: references unknown packet {pid}")
+            if not any(p["packetId"] == pid for p in packets):
+                errors.append(f"{label}: references unknown packet {pid}")
 
-    if unit.get("completion"):
-        errors.extend(verify_completion(unit["completion"], brief["createdBy"])["errors"])
+    completion = unit.get("completion")
+    if completion is not None:
+        if completion["taskId"] != task_id:
+            errors.append("Completion: taskId mismatch")
+        if not _same_key(completion["completedBy"], operator):
+            errors.append("Completion: not completed by the operator")
+        if set(completion["deliverableIds"]) != {d["deliverableId"] for d in deliverables}:
+            errors.append("Completion: deliverables listed do not match the deliverables in the unit")
+        errors.extend(verify_completion(completion, operator)["errors"])
 
     return {"valid": len(errors) == 0, "errors": errors}
