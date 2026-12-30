@@ -1,3 +1,21 @@
+# 5.0.3: a Cycles permit must match the decision of its reserve
+
+If you don't pass `evidence` to `verify_cycles_permit_receipt`, there is nothing to change. No call has a new argument.
+
+With an envelope, a permit is now refused in these cases:
+
+| Reserve envelope | Reason | Start of `detail` |
+|---|---|---|
+| `payload.reserve.request` is missing or isn't an object | `EVIDENCE_CORRESPONDENCE_FIELD_MISSING` | `payload.reserve.request` |
+| `dry_run` is present and isn't a boolean | `EVIDENCE_CORRESPONDENCE_FIELD_MISSING` | `payload.reserve.request.dry_run` |
+| `dry_run` is `true` | `EVIDENCE_CORRESPONDENCE_MISMATCH` | `payload.reserve.request.dry_run` |
+| `payload.reserve.response.decision` is missing, empty or isn't text | `EVIDENCE_CORRESPONDENCE_FIELD_MISSING` | `payload.reserve.response.decision` |
+| The decision differs from the permit's | `EVIDENCE_CORRESPONDENCE_MISMATCH` | `decision` |
+
+- A request that leaves out `dry_run` is a real reserve and is still accepted.
+- If you store envelopes, keep the whole signed envelope, with `request`.
+- Amount, action and server identity are still not compared. Denials get no correspondence check, and release receipts are checked as before.
+
 # 5.0.2: Changes to task unit validation
 
 `validate_task_unit` needs no new argument, and refuses more. It now checks who signed each record, that
