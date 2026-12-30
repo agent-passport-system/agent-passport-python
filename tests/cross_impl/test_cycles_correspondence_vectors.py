@@ -2,8 +2,9 @@
 """Cross-language parity for the Cycles receipt to envelope correspondence rule.
 
 The vector file is the TypeScript SDK's own, vendored byte for byte (see
-cycles-correspondence-vectors.PROVENANCE.md, source commit ababe0f of
-agent-passport-system). Every case is run through the matching Python verifier
+cycles-correspondence-vectors.PROVENANCE.md, source commit b219e73 of
+agent-passport-system). Its first 13 cases cover the 8.0.0 rule for stage and
+reservation, the other ten the dry run and decision rules added in 10.0.5. Every case is run through the matching Python verifier
 and compared with what the TypeScript implementation recorded. A behaviour
 difference between the two SDKs fails this test. No Node runs and nothing calls
 into the TypeScript SDK.
@@ -35,7 +36,7 @@ HERE = Path(__file__).resolve().parent
 VECTOR_PATH = HERE / "cycles-correspondence-vectors.json"
 
 # Pinned in cycles-correspondence-vectors.PROVENANCE.md.
-VECTOR_SHA256 = "38b732b990dd11d0f016a94fa2d865f685c34005e72b70ea35d5140534b2aa31"
+VECTOR_SHA256 = "203ab43b587f9892ac5b7708593b34279b6821d6e10841e8f03432746f3a937d"
 
 RAW = VECTOR_PATH.read_bytes()
 VECTORS = json.loads(RAW.decode("utf-8"))
@@ -72,14 +73,14 @@ def test_vector_file_declares_the_expected_issuer_keys() -> None:
     assert public_key_from_private(CYCLES_KEY) == VECTORS["resigned_envelope_signer"]
 
 
-def test_there_are_thirteen_cases_and_the_negatives_are_counted() -> None:
-    assert len(CASES) == 13
+def test_there_are_twenty_three_cases_and_the_negatives_are_counted() -> None:
+    assert len(CASES) == 23
     correspondence = [
         c
         for c in CASES
         if not c["expected"]["valid"] and c["expected"]["reason"].startswith("EVIDENCE_CORRESPONDENCE_")
     ]
-    assert len(correspondence) == 9
+    assert len(correspondence) == 17
 
 
 @pytest.mark.parametrize("case", CASES, ids=[c["id"] for c in CASES])

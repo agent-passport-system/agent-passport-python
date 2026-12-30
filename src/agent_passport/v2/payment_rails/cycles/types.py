@@ -323,7 +323,8 @@ class CyclesCorrespondenceMismatch(TypedDict):
 
 
 #: Receipt to envelope correspondence (8.0.0). ``matched`` means stage and
-#: reservation_id agree and nothing more. Amount, unit, action and server
+#: reservation_id agree, and for a permit the decision and that the reserve was
+#: not a dry run. Nothing more. Amount, unit, action and server
 #: identity are not compared. ``field_missing`` and ``mismatch`` are failures.
 CyclesEvidenceCorrespondence = Union[
     CyclesCorrespondenceMatched,

@@ -823,11 +823,30 @@ def test_correspondence_payload_not_an_object_or_empty() -> None:
         ([], "EVIDENCE_CORRESPONDENCE_FIELD_MISSING", "payload"),
         ({}, "EVIDENCE_CORRESPONDENCE_FIELD_MISSING", "payload"),
         ({"reserve": "text"}, "EVIDENCE_CORRESPONDENCE_FIELD_MISSING", "payload.reserve"),
-        ({"reserve": {"response": []}}, "EVIDENCE_CORRESPONDENCE_FIELD_MISSING", "payload.reserve.response.reservation_id"),
+        ({"reserve": {"response": []}}, "EVIDENCE_CORRESPONDENCE_FIELD_MISSING", "payload.reserve.request"),
+        ({"reserve": {"request": {}, "response": []}}, "EVIDENCE_CORRESPONDENCE_FIELD_MISSING", "payload.reserve.response.reservation_id"),
     ):
         env = resign_envelope({**reserve, "payload": payload}, cycles_key)
         receipt = permit_for(env, reservation_of(reserve), private_key)
         assert_fail(verify_cycles_permit_receipt(receipt, evidence=env), reason, prefix)
+
+
+def test_correspondence_decision_detail_matches_typescript() -> None:
+    private_key, _ = keypair()
+    env = reserve_envelope()
+    issued = permit_for(env, reservation_of(env), private_key)
+    decision = env["payload"]["reserve"]["response"]["decision"]
+    absent = {k: v for k, v in issued.items() if k != "decision"}
+    receipts = [(resign(absent, private_key), "undefined")]
+    for value, shown in ((None, "null"), (True, "true"), ([], ""), (1.5, "1.5"), (["a", None], "a,"), ("DENY", "DENY")):
+        receipts.append((resign({**issued, "decision": value}, private_key), shown))
+    for receipt, shown in receipts:
+        result = verify_cycles_permit_receipt(receipt, evidence=env)
+        assert result == {
+            "valid": False,
+            "reason": "EVIDENCE_CORRESPONDENCE_MISMATCH",
+            "detail": f"decision: receipt {shown} != envelope {decision}",
+        }
 
 
 def test_correspondence_receipt_without_reservation_id() -> None:

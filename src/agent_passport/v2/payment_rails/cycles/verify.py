@@ -3,8 +3,9 @@
 
 Python port of ``verifyCyclesPermitReceipt``, ``verifyCyclesReleaseReceipt`` and
 ``verifyCyclesDenial`` from the TypeScript SDK's
-src/v2/payment-rails/cycles/index.ts at agent-passport-system 8.0.0. The checks
-run in the same order and return the same reasons.
+src/v2/payment-rails/cycles/index.ts at agent-passport-system 8.0.0, with the
+permit checks for a dry run and the decision added in 10.0.5. The checks run in
+the same order and return the same reasons.
 
 Order of checks (each returns the first failure):
 
@@ -22,8 +23,9 @@ Order of checks (each returns the first failure):
    c. correspondence, permit and release only: the envelope is the reserve
       event (permit) or release event (release) and names the receipt's own
       ``reservation_id`` (``EVIDENCE_CORRESPONDENCE_FIELD_MISSING``,
-      ``EVIDENCE_CORRESPONDENCE_MISMATCH``). Amount, unit, action and server
-      identity are not compared. Denials get no correspondence check.
+      ``EVIDENCE_CORRESPONDENCE_MISMATCH``). For a permit the reserve must also
+      not be a dry run, and its decision must be the permit's. Amount, unit,
+      action and server identity are not compared. Denials get no correspondence check.
 
 4. ``expected_signer`` pin, ``issued_at``, TTL, ``timestamp == issued_at``,
    ``scope_of_claim.asserts``, then the receipt's own signature.
@@ -232,7 +234,7 @@ def _stage_for(claim_type: str) -> Optional[str]:
 def _evaluate_correspondence(
     stage: str, receipt: Mapping[str, object], env: Mapping[str, object]
 ) -> CyclesEvidenceCorrespondence:
-    """Receipt to envelope correspondence (8.0.0).
+    """Receipt to envelope correspondence (8.0.0, permit additions 10.0.5).
 
     A permit references the reserve event for its reservation. A release
     references the release event for its reservation. Checks, in order: the
@@ -240,8 +242,10 @@ def _evaluate_correspondence(
     of the single payload variant with that ``artifact_type``, and the
     envelope's reservation_id at the stage path (reserve:
     ``payload.reserve.response.reservation_id``, release:
-    ``payload.release.reservation_id``). A missing or malformed field is
-    ``field_missing``, never a pass. Callers pass the stage from the verifier
+    ``payload.release.reservation_id``). A permit has two more checks. The
+    reserve request must not be a dry run, because a dry run reserves nothing,
+    and the reserve decision must be the one the permit states. A missing or
+    malformed field is ``field_missing``, never a pass. Callers pass the stage from the verifier
     entry point and captured inputs only.
     """
     receipt_reservation = receipt.get("reservation_id")
@@ -285,6 +289,29 @@ def _evaluate_correspondence(
         return CyclesCorrespondenceFieldMissing(
             status="field_missing", field=f"payload.{stage}", detail="absent or not an object"
         )
+    if stage == "reserve":
+        # Before the reservation_id, because a conforming dry run has none. The
+        # evidence schema requires ``request``. Without it nothing says whether
+        # the reserve was real.
+        request = variant.get("request")
+        if not isinstance(request, dict):
+            return CyclesCorrespondenceFieldMissing(
+                status="field_missing",
+                field="payload.reserve.request",
+                detail="absent or not an object",
+            )
+        if "dry_run" in request and not isinstance(request["dry_run"], bool):
+            return CyclesCorrespondenceFieldMissing(
+                status="field_missing",
+                field="payload.reserve.request.dry_run",
+                detail="not a boolean",
+            )
+        if request.get("dry_run") is True:
+            return CyclesCorrespondenceMismatch(
+                status="mismatch",
+                field="payload.reserve.request.dry_run",
+                detail="a dry run creates no reservation, so it cannot support a permit",
+            )
     holder = variant.get("response") if stage == "reserve" else variant
     path = (
         "payload.reserve.response.reservation_id"
@@ -302,6 +329,21 @@ def _evaluate_correspondence(
             field="reservation_id",
             detail=f"receipt {receipt_reservation} != envelope {env_reservation}",
         )
+    if stage == "reserve":
+        env_decision = holder.get("decision") if isinstance(holder, dict) else None
+        if not isinstance(env_decision, str) or len(env_decision) == 0:
+            return CyclesCorrespondenceFieldMissing(
+                status="field_missing",
+                field="payload.reserve.response.decision",
+                detail="absent or not a non-empty string",
+            )
+        receipt_decision = _get(receipt, "decision")
+        if env_decision != receipt_decision:
+            return CyclesCorrespondenceMismatch(
+                status="mismatch",
+                field="decision",
+                detail=f"receipt {_show(receipt_decision)} != envelope {env_decision}",
+            )
     return CyclesCorrespondenceMatched(
         status="matched",
         stage="reserve" if stage == "reserve" else "release",

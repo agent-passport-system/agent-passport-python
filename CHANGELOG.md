@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## 5.0.3 (2026-12-30)
+
+This release refuses some Cycles permits that earlier versions accepted. It matters only if you verify Cycles permit receipts together with their evidence envelope. It matches version 10.0.5 of the TypeScript SDK. Review the [migration instructions](https://github.com/agent-passport-system/agent-passport-python/blob/v5.0.3/MIGRATION.md) before upgrading.
+
+### Fixed
+
+- `verify_cycles_permit_receipt` refuses a reserve envelope with a different decision. Before, a permit that says `ALLOW` was accepted with an envelope that says `ALLOW_WITH_CAPS` or `DENY`.
+- `verify_cycles_permit_receipt` refuses a dry run, because a dry run reserves nothing. Before, a dry run that carried the permit's `reservation_id` was accepted.
+- A reserve envelope without `payload.reserve.request` is refused for a permit. The Cycles evidence schema requires that object, and without it nothing says whether the reserve was a dry run. A request that leaves out `dry_run` is still accepted.
+
+Both cases come from [amavashev's review of the correspondence rule](https://github.com/runcycles/cycles-protocol/issues/166). The shared test vectors grow from 13 to 23, and the first 13 are unchanged.
+
 ## 5.0.2 (2026-12-26)
 
 This security release changes how `validate_task_unit` handles trust. Some units that passed in earlier versions will now be refused, because it checks additional signatures and relationships between records.
