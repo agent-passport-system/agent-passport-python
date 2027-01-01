@@ -256,7 +256,7 @@ class TestCredentialResponseReplay:
         vp = fulfill_credential_request(
             request,
             {"agentId": "agent-replay", "publicKey": agent["publicKey"], "grade": 1,
-             "expiresAt": "2027-01-01T00:00:00.000Z"},
+             "expiresAt": "2099-01-01T00:00:00.000Z"},
             agent["privateKey"],
         )
         assert verify_credential_response(vp, "real-challenge")["valid"] is True
@@ -272,7 +272,7 @@ class TestCredentialResponseReplay:
         vp = fulfill_credential_request(
             request,
             {"agentId": "agent-noreplay", "publicKey": agent["publicKey"], "grade": 1,
-             "expiresAt": "2027-01-01T00:00:00.000Z"},
+             "expiresAt": "2099-01-01T00:00:00.000Z"},
             agent["privateKey"],
         )
         # Verified against no challenge is a response to nothing in particular,
